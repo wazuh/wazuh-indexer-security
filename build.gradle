@@ -422,7 +422,7 @@ tasks.withType(Checkstyle) {
 
 
 opensearchplugin {
-    name 'opensearch-security'
+    name 'wazuh-indexer-security'
     description 'Provide access control related features for OpenSearch'
     classname 'org.opensearch.security.OpenSearchSecurityPlugin'
     extendedPlugins = ['rule-framework', 'workload-management;optional=true', 'transport-grpc;optional=true']

@@ -51,7 +51,7 @@ jobs:
     env:
       # The plugin keeps its upstream name: the Wazuh Indexer packages address its
       # installation and configuration directories by it.
-      plugin_name: "opensearch-security"
+      plugin_name: "wazuh-indexer-security"
     runs-on:
       - codebuild-github-actions-codebuild-runner-indexer-amd-${{ github.run_id }}-${{ github.run_attempt }}
     needs: [get-version]

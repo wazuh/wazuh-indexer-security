@@ -21,10 +21,9 @@ proxy authentication, role-based access control at cluster, index, document and 
 logging, and multi-tenancy for the Wazuh Dashboard.
 
 This repository is an open-source fork of the [OpenSearch security](https://github.com/opensearch-project/security)
-plugin, adapted to ensure seamless integration within the Wazuh ecosystem. The plugin keeps its upstream name,
-`opensearch-security`: the Wazuh Indexer packages, the installation assistant, the Wazuh Dashboard and the
-documentation address its installation directory, its configuration directory and its `securityadmin.sh` tool by that
-name.
+plugin, adapted to ensure seamless integration within the Wazuh ecosystem. The plugin is installed as
+`wazuh-indexer-security` (its tools live under `plugins/wazuh-indexer-security/tools/`), while its configuration
+directory keeps the upstream name, `opensearch-security`.
 
 ### Key Components
 

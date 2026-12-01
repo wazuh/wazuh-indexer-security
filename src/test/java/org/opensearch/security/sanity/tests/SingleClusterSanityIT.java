@@ -31,7 +31,7 @@ import static org.hamcrest.Matchers.not;
 @SuppressWarnings("unchecked")
 public class SingleClusterSanityIT extends SecurityRestTestCase {
 
-    private static final String SECURITY_PLUGIN_NAME = "opensearch-security";
+    private static final String SECURITY_PLUGIN_NAME = "wazuh-indexer-security";
 
     @Test
     public void testSecurityPluginInstallation() throws Exception {

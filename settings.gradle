@@ -8,7 +8,7 @@ plugins {
     id("com.autonomousapps.build-health") version "3.6.1"
 }
 
-rootProject.name = 'opensearch-security'
+rootProject.name = 'wazuh-indexer-security'
 
 include "spi"
 project(":spi").name = rootProject.name + "-spi"

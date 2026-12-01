@@ -20,7 +20,7 @@ opensearchplugin {
     name 'opensearch-sample-resource-plugin'
     description 'Sample plugin that extends OpenSearch Resource Plugin'
     classname 'org.opensearch.sample.SampleResourcePlugin'
-    extendedPlugins = ['opensearch-security;optional=true']
+    extendedPlugins = ['wazuh-indexer-security;optional=true']
 }
 
 dependencyLicenses.enabled = false
@@ -149,7 +149,7 @@ tasks.register('jacocoSamplePluginReport', JacocoReport) {
                 'org/opensearch/security/OpenSearchSecurityPlugin.class'
         ])
     }
-    def spiClasses = project(':opensearch-security-spi').sourceSets.main.output.classesDirs
+    def spiClasses = project(":${rootProject.name}-spi").sourceSets.main.output.classesDirs
     classDirectories  = files(sampleClasses, filteredRootClasses, spiClasses)
 
     def sampleSrc = sourceSets.main.allSource.srcDirs
@@ -161,7 +161,7 @@ tasks.register('jacocoSamplePluginReport', JacocoReport) {
                 'org/opensearch/security/OpenSearchSecurityPlugin.java'
         ])
     }
-    def spiSrc = project(':opensearch-security-spi').sourceSets.main.allSource.srcDirs
+    def spiSrc = project(":${rootProject.name}-spi").sourceSets.main.allSource.srcDirs
     sourceDirectories = files(sampleSrc, filteredRootSrc, spiSrc)
 
     reports {
