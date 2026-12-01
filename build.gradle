@@ -491,6 +491,17 @@ afterEvaluate {
         groupId = "com.wazuh"
         artifactId = "wazuh-indexer-security"
     }
+
+    // The OpenSearch build tools write the POM of every publication to the same file under
+    // build/distributions, so the `maven` and `nebula` publications (org.opensearch) would
+    // read the plugin zip's POM (com.wazuh) and `publishToMavenLocal`, which the Wazuh Indexer
+    // builder runs, would fail. Give them their own POM files; the plugin zip keeps the
+    // build/distributions one the OpenSearch tooling expects next to the zip.
+    ['Maven', 'Nebula'].each { publication ->
+        tasks.named("generatePomFileFor${publication}Publication", GenerateMavenPom).configure {
+            destination = layout.buildDirectory.file("publications/${publication.toLowerCase()}/pom-default.xml")
+        }
+    }
 }
 
 //create source set 'integrationTest'
