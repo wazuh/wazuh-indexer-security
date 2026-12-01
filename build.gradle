@@ -18,8 +18,25 @@ import groovy.json.JsonBuilder
 buildscript {
     ext {
         opensearch_version = System.getProperty("opensearch.version", "3.6.0-SNAPSHOT")
-        isSnapshot = "true" == System.getProperty("build.snapshot", "true")
+        isSnapshot = "true" == System.getProperty("build.snapshot", "false")
         buildVersionQualifier = System.getProperty("build.version_qualifier", "")
+
+        // Version of this fork: the `version` system property, or VERSION.json when it is
+        // not passed, so that VERSION.json is the single source of truth.
+        wazuh_version = System.getProperty("version") ?: new groovy.json.JsonSlurper()
+            .parse(new File(projectDir, "VERSION.json")).version
+        revision = System.getProperty("revision", "0")
+
+        // Repository maintenance scripts kept in tools/ next to the plugin's own tools.
+        // They must not ship inside the plugin or the securityadmin bundles.
+        wazuh_tooling_scripts = [
+            'changelog_sync.sh',
+            'opensearch_version.sh',
+            'pre-commit',
+            'product_version.sh',
+            'repository_bumper.sh',
+            'workflow_refs_sync.sh'
+        ]
 
         // 2.0.0-rc1-SNAPSHOT -> 2.0.0.0-rc1-SNAPSHOT
         version_tokens = opensearch_version.tokenize('-')
@@ -74,7 +91,12 @@ plugins {
 
 allprojects {
     group = "org.opensearch"
-    version = opensearch_build
+    // 5.0.0 + revision 0 -> 5.0.0.0; the OpenSearch compatibility is still declared by
+    // opensearch_version in the plugin descriptor.
+    version = "${wazuh_version}.${revision}"
+    if (buildVersionQualifier) {
+        version += "-${buildVersionQualifier}"
+    }
 }
 
 apply plugin: 'opensearch.opensearchplugin'
@@ -82,6 +104,14 @@ apply plugin: 'opensearch.pluginzip'
 apply plugin: 'opensearch.rest-test'
 apply plugin: 'opensearch.testclusters'
 apply from: 'gradle/formatting.gradle'
+
+task installLocalGitHook(type: Copy){
+    from new File(rootProject.rootDir, 'tools/pre-commit')
+    into { new File(rootProject.rootDir, '.git/hooks')}
+}
+
+// Install git pre-commit hook on the project.
+build.dependsOn installLocalGitHook
 
 licenseFile = rootProject.file('LICENSE.txt')
 noticeFile = rootProject.file('NOTICE.txt')
@@ -404,10 +434,11 @@ loggerUsageCheck.enabled = false
 publishing {
     publications {
         pluginZip(MavenPublication) { publication ->
+            groupId = "com.wazuh"
+            artifactId = "wazuh-indexer-security"
             pom {
-                name = "opensearch-security"
-                description = "Provide access control related features for OpenSearch"
-                groupId = "org.opensearch.plugin"
+                name = "wazuh-indexer-security"
+                description = "Provide access control related features for Wazuh Indexer"
                 licenses {
                     license {
                         name = "The Apache License, Version 2.0"
@@ -416,8 +447,8 @@ publishing {
                 }
                 developers {
                     developer {
-                        name = "OpenSearch"
-                        url = "https://github.com/opensearch-project/security"
+                        name = "Wazuh"
+                        url = "https://github.com/wazuh/wazuh-indexer-security"
                     }
                 }
             }
@@ -450,6 +481,15 @@ bundlePlugin {
     }
     from('tools') {
         into 'tools'
+        exclude wazuh_tooling_scripts
+    }
+}
+
+// Keep an explicit post-configuration override because the opensearch plugin wiring can reset publication coordinates.
+afterEvaluate {
+    publishing.publications.named("pluginZip", MavenPublication).configure {
+        groupId = "com.wazuh"
+        artifactId = "wazuh-indexer-security"
     }
 }
 
@@ -845,6 +885,7 @@ task bundleSecurityAdminStandalone(dependsOn: jar, type: Zip) {
     }
     from('tools') {
         into 'tools/'
+        exclude wazuh_tooling_scripts
     }
     from('config') {
         into 'deps/securityconfig'
@@ -863,6 +904,7 @@ task bundleSecurityAdminStandaloneTarGz(dependsOn: jar, type: Tar) {
     }
     from('tools') {
         into 'tools/'
+        exclude wazuh_tooling_scripts
     }
     from('config') {
         into 'deps/securityconfig'
