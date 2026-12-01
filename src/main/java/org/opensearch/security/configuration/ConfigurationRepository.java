@@ -156,7 +156,7 @@ public class ConfigurationRepository implements ClusterStateListener, IndexEvent
     private Path resolveConfigDir() {
         return Optional.ofNullable(System.getProperty("security.default_init.dir"))
             .map(Path::of)
-            .orElseGet(() -> new Environment(settings, configPath).configDir().resolve("opensearch-security/"));
+            .orElseGet(() -> new Environment(settings, configPath).configDir().resolve("wazuh-indexer-security/"));
     }
 
     @Override
@@ -187,7 +187,8 @@ public class ConfigurationRepository implements ClusterStateListener, IndexEvent
         String lookupDir = System.getProperty("security.default_init.dir");
         final String cd = lookupDir != null
             ? (lookupDir + File.separator)
-            : new Environment(settings, configPath).configDir().toAbsolutePath().resolve("opensearch-security").toString() + File.separator;
+            : new Environment(settings, configPath).configDir().toAbsolutePath().resolve("wazuh-indexer-security").toString()
+                + File.separator;
         return cd;
     }
 

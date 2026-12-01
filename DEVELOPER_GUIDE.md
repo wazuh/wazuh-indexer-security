@@ -67,14 +67,14 @@ First create a fork of this repo and clone it locally. You should then change to
 To install the built plugin into the OpenSearch server run:
 
 ```bash
-export OPENSEARCH_SECURITY_HOME=$OPENSEARCH_HOME/plugins/opensearch-security
+export OPENSEARCH_SECURITY_HOME=$OPENSEARCH_HOME/plugins/wazuh-indexer-security
 mkdir -p $OPENSEARCH_SECURITY_HOME
-cp build/distributions/opensearch-security-*.zip $OPENSEARCH_SECURITY_HOME
+cp build/distributions/wazuh-indexer-security-*.zip $OPENSEARCH_SECURITY_HOME
 cd $OPENSEARCH_SECURITY_HOME
-unzip opensearch-security-*.zip
-rm opensearch-security-*.zip
-mkdir -p $OPENSEARCH_HOME/config/opensearch-security
-mv config/* $OPENSEARCH_HOME/config/opensearch-security/
+unzip wazuh-indexer-security-*.zip
+rm wazuh-indexer-security-*.zip
+mkdir -p $OPENSEARCH_HOME/config/wazuh-indexer-security
+mv config/* $OPENSEARCH_HOME/config/wazuh-indexer-security/
 rm -rf config/
 ```
 
@@ -121,7 +121,7 @@ cat <cert>.pem | sha256sum
 
 ### Installing demo extension users and roles
 
-If you are working with an extension and want to set up demo users for the Hello-World extension, append following items to files inside `$OPENSEARCH_HOME/config/opensearch-security/`:
+If you are working with an extension and want to set up demo users for the Hello-World extension, append following items to files inside `$OPENSEARCH_HOME/config/wazuh-indexer-security/`:
 1. In **internal_users.yml**
 ```yaml
 hw-user:
@@ -203,7 +203,7 @@ Detected OpenSearch Security Version: *
 ### OpenSearch Security will be automatically initialized.
 ### If you like to change the runtime configuration
 ### change the files in ../config and execute:
-"/Users/XXXXX/Test/opensearch-*/plugins/opensearch-security/tools/securityadmin.sh" -cd "/Users/XXXXX/Test/opensearch-*/config/opensearch-security/" -icl -key "/Users/XXXXX/Test/opensearch-*/config/kirk-key.pem" -cert "/Users/XXXXX/Test/opensearch-*/config/kirk.pem" -cacert "/Users/XXXXX/Test/opensearch-*/config/root-ca.pem" -nhnv
+"/Users/XXXXX/Test/opensearch-*/plugins/wazuh-indexer-security/tools/securityadmin.sh" -cd "/Users/XXXXX/Test/opensearch-*/config/wazuh-indexer-security" -icl -key "/Users/XXXXX/Test/opensearch-*/config/kirk-key.pem" -cert "/Users/XXXXX/Test/opensearch-*/config/kirk.pem" -cacert "/Users/XXXXX/Test/opensearch-*/config/root-ca.pem" -nhnv
 ### or run ./securityadmin_demo.sh
 ### To use the Security Plugin ConfigurationGUI
 ### To access your secured cluster open https://<hostname>:<HTTP port> and log in with admin/<your-admin-password>.

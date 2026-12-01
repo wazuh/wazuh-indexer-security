@@ -175,7 +175,7 @@ public class SecuritySettingsConfigurerTests {
 
     @Test
     public void testUpdateAdminPasswordWithCustomInternalUsersYML() throws IOException {
-        String internalUsersFile = installer.OPENSEARCH_CONF_DIR + "opensearch-security" + File.separator + "internal_users.yml";
+        String internalUsersFile = installer.OPENSEARCH_CONF_DIR + "wazuh-indexer-security" + File.separator + "internal_users.yml";
         Path internalUsersFilePath = Paths.get(internalUsersFile);
 
         List<String> newContent = Arrays.asList(
@@ -326,6 +326,7 @@ public class SecuritySettingsConfigurerTests {
         assertThat(new File(demoPath).exists(), equalTo(true));
 
         String[] commands = securitySettingsConfigurer.getSecurityAdminCommands("scriptPath");
+        assertThat(commands[1], containsString(" -cd \"" + installer.OPENSEARCH_CONF_DIR + "wazuh-indexer-security\" "));
 
         try (BufferedReader reader = new BufferedReader(new FileReader(demoPath, StandardCharsets.UTF_8))) {
             assertThat(reader.readLine(), equalTo(commands[0]));
@@ -394,7 +395,7 @@ public class SecuritySettingsConfigurerTests {
     void setUpConf() {
         installer.OPENSEARCH_CONF_DIR = System.getProperty("user.dir") + File.separator + "test-conf" + File.separator;
         installer.OPENSEARCH_CONF_FILE = installer.OPENSEARCH_CONF_DIR + "opensearch.yml";
-        String securityConfDir = installer.OPENSEARCH_CONF_DIR + "opensearch-security" + File.separator;
+        String securityConfDir = installer.OPENSEARCH_CONF_DIR + "wazuh-indexer-security" + File.separator;
         createDirectory(securityConfDir);
         createFile(securityConfDir + "internal_users.yml");
         createFile(installer.OPENSEARCH_CONF_FILE);
@@ -405,7 +406,7 @@ public class SecuritySettingsConfigurerTests {
     }
 
     private void setUpInternalUsersYML() throws IOException {
-        String internalUsersFile = installer.OPENSEARCH_CONF_DIR + "opensearch-security" + File.separator + "internal_users.yml";
+        String internalUsersFile = installer.OPENSEARCH_CONF_DIR + "wazuh-indexer-security" + File.separator + "internal_users.yml";
         Path internalUsersFilePath = Paths.get(internalUsersFile);
         List<String> defaultContent = Arrays.asList(
             "_meta:",

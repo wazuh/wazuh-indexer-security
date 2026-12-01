@@ -62,7 +62,7 @@ public class AuditConfigMigrater {
                 .desc(
                     "Output directory to store the generated "
                         + AUDIT_YML
-                        + " file. To be uploaded in the index, the file must be present in config/opensearch-security/ or use securityadmin tool."
+                        + " file. To be uploaded in the index, the file must be present in config/wazuh-indexer-security/ or use securityadmin tool."
                 )
                 .build()
         );

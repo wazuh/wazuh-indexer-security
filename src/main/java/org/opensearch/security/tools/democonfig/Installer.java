@@ -437,7 +437,7 @@ public class Installer {
                         + File.separator
                         + "config"
                         + File.separator
-                        + "opensearch-security and execute: "
+                        + "wazuh-indexer-security and execute: "
                 );
                 System.out.println(lastLine);
                 System.out.println("### or run ." + File.separator + "securityadmin_demo" + FILE_EXTENSION);
