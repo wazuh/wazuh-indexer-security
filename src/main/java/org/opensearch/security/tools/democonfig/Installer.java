@@ -340,7 +340,7 @@ public class Installer {
      * Sets the path variables for items at OpenSearch security plugin level.
      */
     void setSecurityVariables() {
-        if (!(new File(OPENSEARCH_PLUGINS_DIR + "opensearch-security").exists())) {
+        if (!(new File(OPENSEARCH_PLUGINS_DIR + "wazuh-indexer-security").exists())) {
             System.out.println("OpenSearch Security plugin not installed. Quit.");
             exitHandler.exit(-1);
         }
@@ -355,13 +355,13 @@ public class Installer {
                 .replaceAll("opensearch-core-(\\d+(\\.\\d+)*(-[a-zA-Z0-9]+)?(-SNAPSHOT)?).jar", "$1");
         }
 
-        File[] securityFiles = new File(OPENSEARCH_PLUGINS_DIR + "opensearch-security").listFiles(
-            pathname -> pathname.getName().matches("opensearch-security-\\d+(\\.\\d+)*(-[a-zA-Z0-9]+)?(-SNAPSHOT)?.jar")
+        File[] securityFiles = new File(OPENSEARCH_PLUGINS_DIR + "wazuh-indexer-security").listFiles(
+            pathname -> pathname.getName().matches("wazuh-indexer-security-\\d+(\\.\\d+)*(-[a-zA-Z0-9]+)?(-SNAPSHOT)?.jar")
         );
 
         if (securityFiles != null && securityFiles.length > 0) {
             SECURITY_VERSION = securityFiles[0].getName()
-                .replaceAll("opensearch-security-(\\d+(\\.\\d+)*(-[a-zA-Z0-9]+)?(-SNAPSHOT)?).jar", "$1");
+                .replaceAll("wazuh-indexer-security-(\\d+(\\.\\d+)*(-[a-zA-Z0-9]+)?(-SNAPSHOT)?).jar", "$1");
         }
     }
 
@@ -388,7 +388,7 @@ public class Installer {
 
         try {
             String securityAdminScriptPath = OPENSEARCH_PLUGINS_DIR
-                + "opensearch-security"
+                + "wazuh-indexer-security"
                 + File.separator
                 + "tools"
                 + File.separator

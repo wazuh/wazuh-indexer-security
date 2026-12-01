@@ -1,0 +1,94 @@
+run-name: Build Wazuh Indexer Security | ${{ inputs.id }}
+name: (5.x) Build packages
+# This workflow runs when any of the following occur:
+# - Run manually
+# - Invoked from another workflow
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: "Revision"
+        type: string
+        default: "0"
+      id:
+        description: "ID used to identify the workflow uniquely."
+        type: string
+        required: false
+  workflow_call:
+    inputs:
+      revision:
+        description: "Revision"
+        type: string
+        default: "0"
+      id:
+        description: "ID used to identify the workflow uniquely."
+        type: string
+        required: false
+
+# ==========================
+# Bibliography
+# ==========================
+#
+# * Reusable workflows: limitations
+#   | https://docs.github.com/en/actions/using-workflows/reusing-workflows#limitations
+# * Reading input from the called workflow
+#   | https://docs.github.com/en/enterprise-cloud@latest/actions/using-workflows/workflow-syntax-for-github-actions#onworkflow_callinputs
+
+jobs:
+  get-version:
+    runs-on:
+      - codebuild-github-actions-codebuild-runner-indexer-amd-${{ github.run_id }}-${{ github.run_attempt }}
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Get version
+        id: version
+        run: echo "version=$(jq -r .version<VERSION.json)" >> "$GITHUB_OUTPUT"
+
+  build:
+    env:
+      # The plugin keeps its upstream name: the Wazuh Indexer packages address its
+      # installation and configuration directories by it.
+      plugin_name: "wazuh-indexer-security"
+    runs-on:
+      - codebuild-github-actions-codebuild-runner-indexer-amd-${{ github.run_id }}-${{ github.run_attempt }}
+    needs: [get-version]
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup Java
+        uses: actions/setup-java@v5
+        with:
+          java-version: 25
+          distribution: "temurin"
+
+      - name: Setup Gradle # Used for caching
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Build
+        # The self-hosted runner executes as root, but OpenSearch test clusters
+        # refuse to run as root. Build as a dedicated non-root user instead.
+        run: |
+          id -u builder &>/dev/null || useradd -m builder
+          cp -a "$HOME/.gradle" /home/builder/.gradle 2>/dev/null || true
+          chown -R builder:builder "$GITHUB_WORKSPACE" /home/builder
+          runuser -u builder -- env "JAVA_HOME=$JAVA_HOME" "PATH=$PATH" "GRADLE_USER_HOME=/home/builder/.gradle" \
+            ./gradlew assemble --no-daemon "-Dversion=${{ needs.get-version.outputs.version }}" "-Drevision=${{ inputs.revision }}"
+        shell: bash
+
+      - name: Prepare Artifacts
+        run: |
+          mkdir -p build-artifacts
+          artifact_base="${{ env.plugin_name }}-${{ needs.get-version.outputs.version }}.${{ inputs.revision }}"
+          cp -v "build/distributions/${artifact_base}.zip" build-artifacts/
+          ls -lah build-artifacts
+        shell: bash
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.plugin_name }}-${{ needs.get-version.outputs.version }}.${{ inputs.revision }}.zip
+          path: build-artifacts/${{ env.plugin_name }}-${{ needs.get-version.outputs.version }}.${{ inputs.revision }}.zip
+          if-no-files-found: error

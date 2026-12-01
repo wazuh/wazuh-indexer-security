@@ -362,7 +362,7 @@ public class InstallerTests {
         installer.finishScriptExecution();
 
         String securityAdminScriptPath = installer.OPENSEARCH_PLUGINS_DIR
-            + "opensearch-security"
+            + "wazuh-indexer-security"
             + File.separator
             + "tools"
             + File.separator
@@ -408,7 +408,7 @@ public class InstallerTests {
         installer.finishScriptExecution();
 
         String securityAdminScriptPath = installer.OPENSEARCH_PLUGINS_DIR
-            + "opensearch-security"
+            + "wazuh-indexer-security"
             + File.separator
             + "tools"
             + File.separator
@@ -474,12 +474,17 @@ public class InstallerTests {
         createDirectory(installer.OPENSEARCH_PLUGINS_DIR);
         createDirectory(installer.OPENSEARCH_LIB_PATH);
         createDirectory(installer.OPENSEARCH_CONF_DIR);
-        createDirectory(installer.OPENSEARCH_PLUGINS_DIR + "opensearch-security");
+        createDirectory(installer.OPENSEARCH_PLUGINS_DIR + "wazuh-indexer-security");
         createFile(installer.OPENSEARCH_LIB_PATH + "opensearch-core-3.0.0-Version.jar");
         createFile(
-            installer.OPENSEARCH_PLUGINS_DIR + "opensearch-security" + File.separator + "opensearch-security-common-3.0.0.0-version.jar"
+            installer.OPENSEARCH_PLUGINS_DIR
+                + "wazuh-indexer-security"
+                + File.separator
+                + "wazuh-indexer-security-common-3.0.0.0-version.jar"
         );
-        createFile(installer.OPENSEARCH_PLUGINS_DIR + "opensearch-security" + File.separator + "opensearch-security-3.0.0.0-version.jar");
+        createFile(
+            installer.OPENSEARCH_PLUGINS_DIR + "wazuh-indexer-security" + File.separator + "wazuh-indexer-security-3.0.0.0-version.jar"
+        );
         createFile(installer.OPENSEARCH_CONF_DIR + File.separator + "securityadmin_demo.sh");
     }
 
