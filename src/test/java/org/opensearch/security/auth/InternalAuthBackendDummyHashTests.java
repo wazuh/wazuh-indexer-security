@@ -31,14 +31,15 @@ import org.opensearch.security.securityconf.InternalUsersModel;
 import org.opensearch.security.support.ConfigConstants;
 import org.opensearch.security.user.AuthCredentials;
 
+import com.password4j.Argon2Function;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
-import static org.mockito.internal.verification.VerificationModeFactory.times;
 
 /**
  * A failed login for a user name that does not exist must do the same hash work as one for a user that exists. The hash checked
@@ -126,6 +127,10 @@ public class InternalAuthBackendDummyHashTests {
 
         // The configured hasher parses it and does the hash work: a hash in another format fails at once.
         Assert.assertFalse(passwordHasher.check("Wrong-password-1".toCharArray(), dummyHash));
+        // Argon2PasswordHasher.check() returns false on a hash that it cannot parse, so parse it here.
+        if (ConfigConstants.ARGON2.equals(settings.get(ConfigConstants.SECURITY_PASSWORD_HASHING_ALGORITHM))) {
+            Argon2Function.getInstanceFromHash(dummyHash);
+        }
     }
 
     @Test
