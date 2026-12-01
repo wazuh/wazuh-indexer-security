@@ -126,19 +126,18 @@ public class InternalAuthBackendTests {
         final byte[] validPasswordBytes = validPassword.getBytes();
         final AuthCredentials invalidUsernameAuth = new AuthCredentials("ertyuiykgjjfguyifdghc", validPasswordBytes);
 
-        final String hash = "$2y$12$NmKhjNssNgSIj8iXT7SYxeXvMA1E95a9tCt4cySY9FrQ4fB18xEc2";
-
         char[] array = createArrayFromPasswordBytes(validPasswordBytes);
 
         when(internalUsersModel.exists("ertyuiykgjjfguyifdghc")).thenReturn(false);
-        when(internalAuthenticationBackend.passwordMatchesHash(hash, array)).thenReturn(true); // Say that the password is correct
+        // Say that the password is correct
+        doReturn(true).when(internalAuthenticationBackend).passwordMatchesHash(Mockito.any(String.class), Mockito.any(char[].class));
 
         OpenSearchSecurityException ex = Assert.assertThrows(
             OpenSearchSecurityException.class,
             () -> internalAuthenticationBackend.authenticate(new AuthenticationContext(invalidUsernameAuth))
         );
         assert (ex.getMessage().contains("not found"));
-        verify(internalAuthenticationBackend, times(1)).passwordMatchesHash(hash, array);
+        verify(internalAuthenticationBackend, times(1)).passwordMatchesHash(Mockito.startsWith("$2y$12$"), Mockito.eq(array));
     }
 
     @Test
@@ -149,8 +148,6 @@ public class InternalAuthBackendTests {
         final byte[] gibberishPasswordBytes = gibberishPassword.getBytes();
         final AuthCredentials invalidUsernameAuth = new AuthCredentials("ertyuiykgjjfguyifdghc", gibberishPasswordBytes);
 
-        final String hash = "$2y$12$NmKhjNssNgSIj8iXT7SYxeXvMA1E95a9tCt4cySY9FrQ4fB18xEc2";
-
         char[] array = createArrayFromPasswordBytes(gibberishPasswordBytes);
 
         when(internalUsersModel.exists("ertyuiykgjjfguyifdghc")).thenReturn(false);
@@ -159,7 +156,7 @@ public class InternalAuthBackendTests {
             OpenSearchSecurityException.class,
             () -> internalAuthenticationBackend.authenticate(new AuthenticationContext(invalidUsernameAuth))
         );
-        verify(internalAuthenticationBackend, times(1)).passwordMatchesHash(hash, array);
+        verify(internalAuthenticationBackend, times(1)).passwordMatchesHash(Mockito.startsWith("$2y$12$"), Mockito.eq(array));
         assert (ex.getMessage().contains("not found"));
     }
 }
