@@ -32,6 +32,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Map.Entry;
 import java.util.Optional;
+import java.util.UUID;
 
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
@@ -51,10 +52,16 @@ import org.greenrobot.eventbus.Subscribe;
 public class InternalAuthenticationBackend implements AuthenticationBackend, ImpersonationBackend, AuthorizationBackend {
 
     private final PasswordHasher passwordHasher;
+    /**
+     * Hash checked for user names that do not exist, so that a failed login costs the same whether the user exists or not.
+     * It is made with the configured hasher, because a hash in another format can fail at once without any hash work.
+     */
+    private final String dummyHash;
     private InternalUsersModel internalUsersModel;
 
     public InternalAuthenticationBackend(PasswordHasher passwordHasher) {
         this.passwordHasher = passwordHasher;
+        this.dummyHash = passwordHasher.hash(UUID.randomUUID().toString().toCharArray());
     }
 
     @Override
@@ -110,8 +117,7 @@ public class InternalAuthenticationBackend implements AuthenticationBackend, Imp
         if (!internalUsersModel.exists(credentials.getUsername())) {
             userExists = false;
             password = credentials.getPassword();
-            hash = "$2y$12$NmKhjNssNgSIj8iXT7SYxeXvMA1E95a9tCt4cySY9FrQ4fB18xEc2"; // Ensure the same cryptographic complexity for users not
-                                                                                   // found and invalid password
+            hash = dummyHash; // Ensure the same cryptographic complexity for users not found and invalid password
         } else {
             userExists = true;
             password = credentials.getPassword();
