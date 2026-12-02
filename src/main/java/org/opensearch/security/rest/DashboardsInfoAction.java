@@ -146,6 +146,11 @@ public class DashboardsInfoAction extends BaseRestHandler {
                     builder.field("private_tenant_enabled", multiTenancyConfiguration.privateTenantEnabled());
                     builder.field("default_tenant", multiTenancyConfiguration.dashboardsDefaultTenant());
                     builder.field("sign_in_options", getSignInOptions());
+                    // Wazuh (wazuh/wazuh-indexer#2191): dashboard session inactivity timeout, returned only when set.
+                    final Long sessionTtl = getSessionTtl();
+                    if (sessionTtl != null) {
+                        builder.field("session_ttl", sessionTtl);
+                    }
 
                     builder.field(
                         "password_validation_error_message",
@@ -189,6 +194,14 @@ public class DashboardsInfoAction extends BaseRestHandler {
         } else {
             return new ConfigV7.Kibana().sign_in_options;
         }
+    }
+
+    private Long getSessionTtl() {
+        ConfigV7 generalConfig = configurationRepository.getConfiguration(CType.CONFIG).getCEntry(CType.CONFIG.name());
+        if (generalConfig != null && generalConfig.dynamic != null && generalConfig.dynamic.kibana != null) {
+            return generalConfig.dynamic.kibana.session_ttl;
+        }
+        return null;
     }
 
 }

@@ -237,10 +237,13 @@ public class MultiTenancyConfigApiTest extends AbstractRestApiUnitTest {
     // Wazuh (wazuh/wazuh-indexer#2191): session_ttl in config.dynamic.kibana.
     private void verifySessionTtl(final Header... header) throws Exception {
         final String tenancyConfig = "/_plugins/_security/api/tenancy/config";
+        final String dashboardsInfo = "/_plugins/_security/dashboardsinfo";
 
-        // Not set: left out of the response.
+        // Not set: left out of both responses.
         HttpResponse response = rh.executeGetRequest(tenancyConfig, header);
         assertThat(response.getBody(), response.getStatusCode(), equalTo(HttpStatus.SC_OK));
+        assertThat(response.getBody(), hasSessionTtl(response), is(false));
+        response = rh.executeGetRequest(dashboardsInfo, ADMIN_FULL_ACCESS_USER);
         assertThat(response.getBody(), hasSessionTtl(response), is(false));
 
         // Set alone: the other fields keep their values.
@@ -254,6 +257,8 @@ public class MultiTenancyConfigApiTest extends AbstractRestApiUnitTest {
         response = rh.executeGetRequest(tenancyConfig, header);
         assertThat(response.getBody(), response.findValueInJson("session_ttl"), equalTo("1800000"));
         assertThat(response.getBody(), response.findValueInJson("default_tenant"), equalTo("Private"));
+        response = rh.executeGetRequest(dashboardsInfo, ADMIN_FULL_ACCESS_USER);
+        assertThat(response.getBody(), response.findValueInJson("session_ttl"), equalTo("1800000"));
 
         // Another field alone keeps session_ttl.
         response = rh.executePutRequest(tenancyConfig, "{\"default_tenant\": \"Global\"}", header);
@@ -308,14 +313,21 @@ public class MultiTenancyConfigApiTest extends AbstractRestApiUnitTest {
         assertThat(response.getBody(), hasSessionTtl(response), is(false));
         response = rh.executeGetRequest(tenancyConfig, header);
         assertThat(response.getBody(), hasSessionTtl(response), is(false));
+        response = rh.executeGetRequest(dashboardsInfo, ADMIN_FULL_ACCESS_USER);
+        assertThat(response.getBody(), hasSessionTtl(response), is(false));
 
         // The same with multitenancy disabled.
         response = rh.executePutRequest(tenancyConfig, "{\"multitenancy_enabled\": false, \"session_ttl\": 1200000}", header);
         assertThat(response.getBody(), response.getStatusCode(), equalTo(HttpStatus.SC_OK));
         assertThat(response.getBody(), response.findValueInJson("multitenancy_enabled"), equalTo("false"));
         assertThat(response.getBody(), response.findValueInJson("session_ttl"), equalTo("1200000"));
+        response = rh.executeGetRequest(dashboardsInfo, ADMIN_FULL_ACCESS_USER);
+        assertThat(response.getBody(), response.findValueInJson("multitenancy_enabled"), equalTo("false"));
+        assertThat(response.getBody(), response.findValueInJson("session_ttl"), equalTo("1200000"));
         response = rh.executePutRequest(tenancyConfig, "{\"session_ttl\": null}", header);
         assertThat(response.getBody(), response.getStatusCode(), equalTo(HttpStatus.SC_OK));
+        response = rh.executeGetRequest(dashboardsInfo, ADMIN_FULL_ACCESS_USER);
+        assertThat(response.getBody(), hasSessionTtl(response), is(false));
     }
 
     @Test
@@ -343,6 +355,9 @@ public class MultiTenancyConfigApiTest extends AbstractRestApiUnitTest {
             USER_NO_REST_API_ACCESS
         );
         assertThat(response.getBody(), response.getStatusCode(), equalTo(HttpStatus.SC_FORBIDDEN));
+        final HttpResponse dashboardsInfo = rh.executeGetRequest("/_plugins/_security/dashboardsinfo", USER_NO_REST_API_ACCESS);
+        assertThat(dashboardsInfo.getBody(), dashboardsInfo.getStatusCode(), equalTo(HttpStatus.SC_OK));
+        assertThat(dashboardsInfo.getBody(), hasSessionTtl(dashboardsInfo), is(false));
     }
 
     @Test
