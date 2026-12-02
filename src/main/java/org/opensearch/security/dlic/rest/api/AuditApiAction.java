@@ -21,9 +21,15 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
+import org.apache.commons.lang3.tuple.Pair;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 
+import org.opensearch.action.index.IndexResponse;
 import org.opensearch.cluster.service.ClusterService;
 import org.opensearch.common.settings.Settings;
+import org.opensearch.core.action.ActionListener;
+import org.opensearch.core.common.transport.TransportAddress;
 import org.opensearch.core.rest.RestStatus;
 import org.opensearch.rest.RestRequest;
 import org.opensearch.security.DefaultObjectMapper;
@@ -36,7 +42,10 @@ import org.opensearch.security.dlic.rest.validation.RequestContentValidator;
 import org.opensearch.security.dlic.rest.validation.RequestContentValidator.DataType;
 import org.opensearch.security.dlic.rest.validation.ValidationResult;
 import org.opensearch.security.securityconf.impl.CType;
+import org.opensearch.security.securityconf.impl.SecurityDynamicConfiguration;
+import org.opensearch.security.user.User;
 import org.opensearch.threadpool.ThreadPool;
+import org.opensearch.transport.client.Client;
 
 import static org.opensearch.security.dlic.rest.api.RequestHandler.methodNotImplementedHandler;
 import static org.opensearch.security.dlic.rest.api.Responses.conflictMessage;
@@ -123,6 +132,8 @@ import static org.opensearch.security.dlic.rest.support.Utils.addRoutesPrefix;
  * [{"op": "replace", "path": "/config/compliance/internal_config", "value": "true"}]
  */
 public class AuditApiAction extends AbstractApiAction {
+    private static final Logger LOG = LogManager.getLogger(AuditApiAction.class);
+
     private static final List<Route> routes = addRoutesPrefix(
         ImmutableList.of(
             new Route(RestRequest.Method.GET, "/audit"),
@@ -256,6 +267,7 @@ public class AuditApiAction extends AbstractApiAction {
     protected void consumeParameters(RestRequest request) {}
 
     private void auditApiRequestHandlers(RequestHandler.RequestHandlersBuilder requestHandlersBuilder) {
+        requestHandlersBuilder.withSaveOrUpdateConfigurationHandler(this::saveAuditConfiguration);
         requestHandlersBuilder.onGetRequest(
             request -> withEnabledAuditApi(request).map(this::processGetRequest).map(securityConfiguration -> {
                 final var configuration = securityConfiguration.configuration();
@@ -270,6 +282,50 @@ public class AuditApiAction extends AbstractApiAction {
             )
             .override(RestRequest.Method.POST, methodNotImplementedHandler)
             .override(RestRequest.Method.DELETE, methodNotImplementedHandler);
+    }
+
+    /**
+     * Saves the audit configuration. When the change turns audit logging on or off, it also writes to the node log
+     * whether audit logging was enabled or disabled, who asked for it and whether the change was applied. The audit
+     * log cannot record turning audit logging on, because the audit document is written while it is still off.
+     */
+    private void saveAuditConfiguration(
+        final Client client,
+        final SecurityDynamicConfiguration<?> configuration,
+        final OnSucessActionListener<IndexResponse> onSucessActionListener
+    ) {
+        final Boolean enabled = auditEnabled(configuration);
+        if (enabled == null || enabled.equals(auditEnabled(load(getConfigType(), false)))) {
+            saveOrUpdateConfiguration(client, configuration, onSucessActionListener);
+            return;
+        }
+        final String requestedBy = requestedBy(Utils.userAndRemoteAddressFrom(threadPool.getThreadContext()));
+        saveAndUpdateConfigsAsync(securityApiDependencies, client, getConfigType(), configuration, new ActionListener<>() {
+            @Override
+            public void onResponse(final IndexResponse response) {
+                LOG.info("Audit logging {} by {}", enabled ? "enabled" : "disabled", requestedBy);
+                onSucessActionListener.onResponse(response);
+            }
+
+            @Override
+            public void onFailure(final Exception e) {
+                LOG.warn("Failed to {} audit logging, requested by {}: {}", enabled ? "enable" : "disable", requestedBy, e.getMessage());
+                onSucessActionListener.onFailure(e);
+            }
+        });
+    }
+
+    private static Boolean auditEnabled(final SecurityDynamicConfiguration<?> configuration) {
+        return configuration.getCEntry("config") instanceof AuditConfig auditConfig ? auditConfig.isEnabled() : null;
+    }
+
+    @VisibleForTesting
+    static String requestedBy(final Pair<User, TransportAddress> userAndRemoteAddress) {
+        final User user = userAndRemoteAddress.getLeft();
+        final TransportAddress remoteAddress = userAndRemoteAddress.getRight();
+        return "user "
+            + (user == null ? "<unknown>" : user.getName())
+            + (remoteAddress == null ? "" : " from " + remoteAddress.getAddress());
     }
 
     ValidationResult<RestRequest> withEnabledAuditApi(final RestRequest request) {
