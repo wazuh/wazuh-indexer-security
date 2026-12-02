@@ -50,7 +50,6 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.anyOf;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.is;
-import static org.hamcrest.Matchers.startsWith;
 import static org.opensearch.security.DefaultObjectMapper.readTree;
 import static org.opensearch.security.DefaultObjectMapper.writeValueAsString;
 import static org.opensearch.security.OpenSearchSecurityPlugin.PLUGINS_PREFIX;
@@ -728,10 +727,10 @@ public class AuditApiActionTest extends AbstractRestApiUnitTest {
             messages.toString(),
             messages,
             contains(
-                startsWith("Audit logging disabled by user sarek from "),
-                startsWith("Audit logging enabled by user sarek from "),
-                startsWith("Audit logging disabled by user sarek from "),
-                startsWith("Audit logging enabled by user sarek from ")
+                "Audit logging disabled by user sarek",
+                "Audit logging enabled by user sarek",
+                "Audit logging disabled by user sarek",
+                "Audit logging enabled by user sarek"
             )
         );
     }

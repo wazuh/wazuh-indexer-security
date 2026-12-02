@@ -11,19 +11,15 @@
 
 package org.opensearch.security.dlic.rest.api;
 
-import java.net.InetAddress;
 import java.util.List;
 
-import org.apache.commons.lang3.tuple.Pair;
 import org.junit.Test;
 
 import org.opensearch.common.settings.Settings;
-import org.opensearch.core.common.transport.TransportAddress;
 import org.opensearch.core.rest.RestStatus;
 import org.opensearch.security.auditlog.config.AuditConfig;
 import org.opensearch.security.securityconf.impl.CType;
 import org.opensearch.security.securityconf.impl.SecurityDynamicConfiguration;
-import org.opensearch.security.user.User;
 import org.opensearch.security.util.FakeRestRequest;
 
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -90,13 +86,5 @@ public class AuditApiActionValidationTest extends AbstractApiActionValidationTes
         );
         assertFalse(result.isValid());
         assertThat(result.status(), is(RestStatus.CONFLICT));
-    }
-
-    @Test
-    public void requestedByNamesUserAndRemoteAddress() throws Exception {
-        final var remoteAddress = new TransportAddress(InetAddress.getByName("192.168.56.10"), 52144);
-        assertThat(AuditApiAction.requestedBy(Pair.of(new User("admin"), remoteAddress)), is("user admin from 192.168.56.10"));
-        assertThat(AuditApiAction.requestedBy(Pair.of(new User("admin"), null)), is("user admin"));
-        assertThat(AuditApiAction.requestedBy(Pair.of(null, remoteAddress)), is("user <unknown> from 192.168.56.10"));
     }
 }
