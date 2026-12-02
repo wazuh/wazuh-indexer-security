@@ -72,6 +72,8 @@ config:
     #default_tenant: ""
     #server_username: kibanaserver
     #index: '.kibana'
+    # Dashboard session inactivity timeout in milliseconds (60000 to 86400000). Unset: the dashboard uses its own setting.
+    #session_ttl: 1800000
     http:
       anonymous_auth_enabled: false
       xff:
