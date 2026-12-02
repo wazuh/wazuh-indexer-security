@@ -174,7 +174,7 @@ public class SecuritySettingsConfigurer {
      * Replaces the admin password in internal_users.yml with the custom or generated password
      */
     void updateAdminPassword() throws IOException {
-        String INTERNAL_USERS_FILE_PATH = installer.OPENSEARCH_CONF_DIR + "opensearch-security" + File.separator + "internal_users.yml";
+        String INTERNAL_USERS_FILE_PATH = installer.OPENSEARCH_CONF_DIR + "wazuh-indexer-security" + File.separator + "internal_users.yml";
         boolean shouldValidatePassword = installer.environment.equals(ExecutionEnvironment.DEMO);
 
         // check if the password `admin` is present, if not skip updating admin password
@@ -425,7 +425,7 @@ public class SecuritySettingsConfigurer {
         String securityAdminExecutionPath = securityAdminScriptPath
             + "\" -cd \""
             + installer.OPENSEARCH_CONF_DIR
-            + "opensearch-security\" -icl -key \""
+            + "wazuh-indexer-security\" -icl -key \""
             + installer.OPENSEARCH_CONF_DIR
             + Certificates.ADMIN_CERT_KEY.getFileName()
             + "\" -cert \""

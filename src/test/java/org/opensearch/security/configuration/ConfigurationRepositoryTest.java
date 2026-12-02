@@ -432,6 +432,32 @@ public class ConfigurationRepositoryTest {
     }
 
     @Test
+    public void testInitSecurityIndex_shouldUploadConfigFromWazuhIndexerSecurityDirectory() throws Exception {
+        String originalProperty = System.getProperty("security.default_init.dir");
+        System.clearProperty("security.default_init.dir");
+        try {
+            Path basePath = Path.of(
+                System.getProperty("os.name").toLowerCase().contains("win") ? "C:\\config\\base\\path" : "/config/base/path"
+            );
+            when(path.toAbsolutePath()).thenReturn(basePath);
+            when(event.state().metadata().hasIndex(OPENDISTRO_SECURITY_DEFAULT_CONFIG_INDEX)).thenReturn(true);
+
+            ConfigurationRepository configRepository = createConfigurationRepository(
+                Settings.builder().put("path.home", basePath.toString()).build()
+            );
+            configRepository.initSecurityIndex(event);
+
+            final var configDirCaptor = ArgumentCaptor.forClass(Path.class);
+            verify(securityIndexHandler).uploadDefaultConfiguration(configDirCaptor.capture(), any());
+            assertThat(configDirCaptor.getValue(), is(basePath.resolve("wazuh-indexer-security")));
+        } finally {
+            if (originalProperty != null) {
+                System.setProperty("security.default_init.dir", originalProperty);
+            }
+        }
+    }
+
+    @Test
     public void testExecuteConfigurationInitialization_executeInitializationOnlyOnce() throws Exception {
         doAnswer(invocation -> {
             @SuppressWarnings("unchecked")
@@ -498,8 +524,8 @@ public class ConfigurationRepositoryTest {
         String result = configRepository.getConfigDirectory();
 
         String expectedPath = System.getProperty("os.name").toLowerCase().contains("win")
-            ? "C:\\config\\base\\path\\opensearch-security\\"
-            : "/config/base/path/opensearch-security/";
+            ? "C:\\config\\base\\path\\wazuh-indexer-security\\"
+            : "/config/base/path/wazuh-indexer-security/";
 
         assertThat(result, is(expectedPath));
     }
