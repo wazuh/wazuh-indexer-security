@@ -436,7 +436,7 @@ public class InstallerTests {
             + File.separator
             + "config"
             + File.separator
-            + "opensearch-security and execute: "
+            + "wazuh-indexer-security and execute: "
             + System.lineSeparator()
             + lastLine
             + System.lineSeparator()

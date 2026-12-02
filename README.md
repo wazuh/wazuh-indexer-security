@@ -22,8 +22,9 @@ logging, and multi-tenancy for the Wazuh Dashboard.
 
 This repository is an open-source fork of the [OpenSearch security](https://github.com/opensearch-project/security)
 plugin, adapted to ensure seamless integration within the Wazuh ecosystem. The plugin is installed as
-`wazuh-indexer-security` (its tools live under `plugins/wazuh-indexer-security/tools/`), while its configuration
-directory keeps the upstream name, `opensearch-security`.
+`wazuh-indexer-security`: its tools live under `plugins/wazuh-indexer-security/tools/` and it reads its configuration
+from `wazuh-indexer-security/` under the node's configuration directory (`/etc/wazuh-indexer/wazuh-indexer-security/` on
+a package install), not from the upstream `opensearch-security/`.
 
 ### Key Components
 

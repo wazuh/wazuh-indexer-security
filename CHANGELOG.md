@@ -10,6 +10,7 @@
 
 | Issue | Comment |
 |-------|---------|
+| [#4](https://github.com/wazuh/wazuh-indexer-security/issues/4) | Read the security configuration from `wazuh-indexer-security/` instead of `opensearch-security/` |
 
 ### Removed
 
