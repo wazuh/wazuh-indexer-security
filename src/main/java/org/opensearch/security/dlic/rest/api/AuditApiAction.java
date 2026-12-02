@@ -21,9 +21,13 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 
+import org.opensearch.action.index.IndexResponse;
 import org.opensearch.cluster.service.ClusterService;
 import org.opensearch.common.settings.Settings;
+import org.opensearch.core.action.ActionListener;
 import org.opensearch.core.rest.RestStatus;
 import org.opensearch.rest.RestRequest;
 import org.opensearch.security.DefaultObjectMapper;
@@ -36,7 +40,11 @@ import org.opensearch.security.dlic.rest.validation.RequestContentValidator;
 import org.opensearch.security.dlic.rest.validation.RequestContentValidator.DataType;
 import org.opensearch.security.dlic.rest.validation.ValidationResult;
 import org.opensearch.security.securityconf.impl.CType;
+import org.opensearch.security.securityconf.impl.SecurityDynamicConfiguration;
+import org.opensearch.security.support.ConfigConstants;
+import org.opensearch.security.user.User;
 import org.opensearch.threadpool.ThreadPool;
+import org.opensearch.transport.client.Client;
 
 import static org.opensearch.security.dlic.rest.api.RequestHandler.methodNotImplementedHandler;
 import static org.opensearch.security.dlic.rest.api.Responses.conflictMessage;
@@ -123,6 +131,8 @@ import static org.opensearch.security.dlic.rest.support.Utils.addRoutesPrefix;
  * [{"op": "replace", "path": "/config/compliance/internal_config", "value": "true"}]
  */
 public class AuditApiAction extends AbstractApiAction {
+    private static final Logger LOG = LogManager.getLogger(AuditApiAction.class);
+
     private static final List<Route> routes = addRoutesPrefix(
         ImmutableList.of(
             new Route(RestRequest.Method.GET, "/audit"),
@@ -256,6 +266,7 @@ public class AuditApiAction extends AbstractApiAction {
     protected void consumeParameters(RestRequest request) {}
 
     private void auditApiRequestHandlers(RequestHandler.RequestHandlersBuilder requestHandlersBuilder) {
+        requestHandlersBuilder.withSaveOrUpdateConfigurationHandler(this::saveAuditConfiguration);
         requestHandlersBuilder.onGetRequest(
             request -> withEnabledAuditApi(request).map(this::processGetRequest).map(securityConfiguration -> {
                 final var configuration = securityConfiguration.configuration();
@@ -270,6 +281,30 @@ public class AuditApiAction extends AbstractApiAction {
             )
             .override(RestRequest.Method.POST, methodNotImplementedHandler)
             .override(RestRequest.Method.DELETE, methodNotImplementedHandler);
+    }
+
+    /**
+     * Saves the audit configuration and, when the change turns audit logging on or off, logs the new state and the
+     * user. The audit log cannot record turning audit logging on: the audit document is written while it is still off.
+     */
+    private void saveAuditConfiguration(
+        final Client client,
+        final SecurityDynamicConfiguration<?> configuration,
+        final OnSucessActionListener<IndexResponse> onSucessActionListener
+    ) {
+        final Boolean enabled = auditEnabled(configuration);
+        final boolean enabledChanged = enabled != null && !enabled.equals(auditEnabled(load(getConfigType(), false)));
+        final User user = threadPool.getThreadContext().getTransient(ConfigConstants.OPENDISTRO_SECURITY_USER);
+        saveAndUpdateConfigsAsync(securityApiDependencies, client, getConfigType(), configuration, ActionListener.wrap(response -> {
+            if (enabledChanged) {
+                LOG.info("Audit logging {} by user {}", enabled ? "enabled" : "disabled", user == null ? null : user.getName());
+            }
+            onSucessActionListener.onResponse(response);
+        }, onSucessActionListener::onFailure));
+    }
+
+    private static Boolean auditEnabled(final SecurityDynamicConfiguration<?> configuration) {
+        return configuration.getCEntry("config") instanceof AuditConfig auditConfig ? auditConfig.isEnabled() : null;
     }
 
     ValidationResult<RestRequest> withEnabledAuditApi(final RestRequest request) {

@@ -15,6 +15,7 @@ import java.io.IOException;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.Collectors;
 
 import com.google.common.collect.ImmutableList;
@@ -26,6 +27,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.apache.hc.core5.http.Header;
 import org.apache.http.HttpStatus;
+import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.LogEvent;
+import org.apache.logging.log4j.core.Logger;
+import org.apache.logging.log4j.core.appender.AbstractAppender;
+import org.apache.logging.log4j.core.config.Property;
 import org.junit.After;
 import org.junit.Rule;
 import org.junit.Test;
@@ -41,6 +48,7 @@ import org.opensearch.security.test.helper.rest.RestHelper;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.anyOf;
+import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.is;
 import static org.opensearch.security.DefaultObjectMapper.readTree;
 import static org.opensearch.security.DefaultObjectMapper.writeValueAsString;
@@ -683,6 +691,64 @@ public class AuditApiActionTest extends AbstractRestApiUnitTest {
 
         // verify configs are same
         assertThat(configNode, is(readTree(payload)));
+    }
+
+    @Test
+    public void testEnableAndDisableAreLogged() throws Exception {
+        setupWithRestRoles();
+        rh.sendAdminCertificate = false;
+
+        final List<String> messages = new CopyOnWriteArrayList<>();
+        final Logger logger = (Logger) LogManager.getLogger(AuditApiAction.class);
+        final AbstractAppender appender = new AbstractAppender("audit-state-capture", null, null, true, Property.EMPTY_ARRAY) {
+            @Override
+            public void append(final LogEvent event) {
+                messages.add(event.getMessage().getFormattedMessage());
+            }
+        };
+        final Level previousLevel = logger.getLevel();
+        appender.start();
+        logger.addAppender(appender);
+        logger.setLevel(Level.INFO);
+        try {
+            putAuditEnabled(false);
+            putAuditEnabled(true);
+            patchAuditEnabled(false);
+            patchAuditEnabled(true);
+            // a change that keeps the state is not logged
+            putAuditEnabled(true);
+        } finally {
+            logger.removeAppender(appender);
+            logger.setLevel(previousLevel);
+            appender.stop();
+        }
+
+        assertThat(
+            messages.toString(),
+            messages,
+            contains(
+                "Audit logging disabled by user sarek",
+                "Audit logging enabled by user sarek",
+                "Audit logging disabled by user sarek",
+                "Audit logging enabled by user sarek"
+            )
+        );
+    }
+
+    private void putAuditEnabled(final boolean enabled) throws Exception {
+        final AuditConfig defaults = AuditConfig.from(Settings.EMPTY);
+        final String payload = writeValueAsString(new AuditConfig(enabled, defaults.getFilter(), defaults.getCompliance()), false);
+        final RestHelper.HttpResponse response = rh.executePutRequest(CONFIG_ENDPOINT, payload, adminCredsHeader);
+        assertThat(response.getBody(), response.getStatusCode(), is(HttpStatus.SC_OK));
+    }
+
+    private void patchAuditEnabled(final boolean enabled) throws Exception {
+        final RestHelper.HttpResponse response = rh.executePatchRequest(
+            ENDPOINT,
+            "[{\"op\": \"replace\",\"path\": \"/config/enabled\",\"value\": " + enabled + "}]",
+            adminCredsHeader
+        );
+        assertThat(response.getBody(), response.getStatusCode(), is(HttpStatus.SC_OK));
     }
 
     private String getTestPayload() {
