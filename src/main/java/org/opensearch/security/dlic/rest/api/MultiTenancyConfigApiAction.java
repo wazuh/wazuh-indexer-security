@@ -23,6 +23,7 @@ import java.util.stream.IntStream;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import org.opensearch.action.index.IndexResponse;
 import org.opensearch.cluster.service.ClusterService;
@@ -33,6 +34,7 @@ import org.opensearch.rest.RestRequest;
 import org.opensearch.security.dlic.rest.validation.EndpointValidator;
 import org.opensearch.security.dlic.rest.validation.RequestContentValidator;
 import org.opensearch.security.dlic.rest.validation.RequestContentValidator.DataType;
+import org.opensearch.security.dlic.rest.validation.ValidationResult;
 import org.opensearch.security.securityconf.impl.CType;
 import org.opensearch.security.securityconf.impl.DashboardSignInOption;
 import org.opensearch.security.securityconf.impl.SecurityDynamicConfiguration;
@@ -56,6 +58,10 @@ public class MultiTenancyConfigApiAction extends AbstractApiAction {
     public static final String PRIVATE_TENANT_ENABLED_JSON_PROPERTY = "private_tenant_enabled";
     public static final String MULTITENANCY_ENABLED_JSON_PROPERTY = "multitenancy_enabled";
     public static final String SIGN_IN_OPTIONS = "sign_in_options";
+    // Wazuh (wazuh/wazuh-indexer#2191): dashboard session inactivity timeout, in milliseconds.
+    public static final String SESSION_TTL = "session_ttl";
+    public static final long SESSION_TTL_MIN = 60_000L;
+    public static final long SESSION_TTL_MAX = 86_400_000L;
 
     private static final List<Route> ROUTES = addRoutesPrefix(
         ImmutableList.of(new Route(GET, "/tenancy/config"), new Route(PUT, "/tenancy/config"))
@@ -119,7 +125,7 @@ public class MultiTenancyConfigApiAction extends AbstractApiAction {
 
             @Override
             public RequestContentValidator createRequestContentValidator(Object... params) {
-                return RequestContentValidator.of(new RequestContentValidator.ValidationContext() {
+                return new SessionTtlNullTolerantValidator(new RequestContentValidator.ValidationContext() {
                     @Override
                     public Object[] params() {
                         return params;
@@ -140,7 +146,9 @@ public class MultiTenancyConfigApiAction extends AbstractApiAction {
                             MULTITENANCY_ENABLED_JSON_PROPERTY,
                             DataType.BOOLEAN,
                             SIGN_IN_OPTIONS,
-                            DataType.ARRAY
+                            DataType.ARRAY,
+                            SESSION_TTL,
+                            DataType.INTEGER
                         );
                     }
                 });
@@ -148,13 +156,43 @@ public class MultiTenancyConfigApiAction extends AbstractApiAction {
         };
     }
 
+    /**
+     * Wazuh (wazuh/wazuh-indexer#2191): {@code "session_ttl": null} removes the value, but the shared validator rejects
+     * {@code null} for an {@link DataType#INTEGER} key. The other keys of the request are still validated as usual.
+     */
+    private static final class SessionTtlNullTolerantValidator extends RequestContentValidator {
+
+        private SessionTtlNullTolerantValidator(final ValidationContext validationContext) {
+            super(validationContext);
+        }
+
+        @Override
+        public ValidationResult<JsonNode> validate(final RestRequest request, final JsonNode jsonContent) throws IOException {
+            if (!jsonContent.isObject() || !jsonContent.has(SESSION_TTL) || !jsonContent.get(SESSION_TTL).isNull()) {
+                return super.validate(request, jsonContent);
+            }
+            final ObjectNode otherKeys = ((ObjectNode) jsonContent).deepCopy();
+            otherKeys.remove(SESSION_TTL);
+            if (otherKeys.isEmpty()) {
+                return ValidationResult.success(jsonContent);
+            }
+            return super.validate(request, otherKeys).map(ignored -> ValidationResult.success(jsonContent));
+        }
+    }
+
     private ToXContent multitenancyContent(final ConfigV7 config) {
-        return (builder, params) -> builder.startObject()
-            .field(DEFAULT_TENANT_JSON_PROPERTY, config.dynamic.kibana.default_tenant)
-            .field(PRIVATE_TENANT_ENABLED_JSON_PROPERTY, config.dynamic.kibana.private_tenant_enabled)
-            .field(MULTITENANCY_ENABLED_JSON_PROPERTY, config.dynamic.kibana.multitenancy_enabled)
-            .field(SIGN_IN_OPTIONS, config.dynamic.kibana.sign_in_options)
-            .endObject();
+        return (builder, params) -> {
+            builder.startObject()
+                .field(DEFAULT_TENANT_JSON_PROPERTY, config.dynamic.kibana.default_tenant)
+                .field(PRIVATE_TENANT_ENABLED_JSON_PROPERTY, config.dynamic.kibana.private_tenant_enabled)
+                .field(MULTITENANCY_ENABLED_JSON_PROPERTY, config.dynamic.kibana.multitenancy_enabled)
+                .field(SIGN_IN_OPTIONS, config.dynamic.kibana.sign_in_options);
+            // Wazuh (wazuh/wazuh-indexer#2191): returned only when set.
+            if (config.dynamic.kibana.session_ttl != null) {
+                builder.field(SESSION_TTL, config.dynamic.kibana.session_ttl);
+            }
+            return builder.endObject();
+        };
     }
 
     private void multiTenancyConfigApiRequestHandlers(RequestHandler.RequestHandlersBuilder requestHandlersBuilder) {
@@ -204,6 +242,10 @@ public class MultiTenancyConfigApiAction extends AbstractApiAction {
             List<DashboardSignInOption> options = getNewSignInOptions(newOptions, config.dynamic.authc);
             config.dynamic.kibana.sign_in_options = options;
         }
+        // Wazuh (wazuh/wazuh-indexer#2191): null removes the value; otherwise a whole number within the range.
+        if (jsonContent.has(SESSION_TTL)) {
+            config.dynamic.kibana.session_ttl = sessionTtlFrom(jsonContent.get(SESSION_TTL));
+        }
 
         final String defaultTenant = Optional.ofNullable(config.dynamic.kibana.default_tenant).map(String::toLowerCase).orElse("");
 
@@ -228,6 +270,26 @@ public class MultiTenancyConfigApiAction extends AbstractApiAction {
                     + " can not be set to default tenant. Default tenant should be selected from one of the available tenants."
             );
         }
+    }
+
+    private static Long sessionTtlFrom(final JsonNode value) {
+        if (value.isNull()) {
+            return null;
+        }
+        if (!value.isIntegralNumber()
+            || !value.canConvertToLong()
+            || value.longValue() < SESSION_TTL_MIN
+            || value.longValue() > SESSION_TTL_MAX) {
+            throw new IllegalArgumentException(
+                SESSION_TTL
+                    + " must be a whole number of milliseconds between "
+                    + SESSION_TTL_MIN
+                    + " and "
+                    + SESSION_TTL_MAX
+                    + ", or null to remove it."
+            );
+        }
+        return value.longValue();
     }
 
     private List<DashboardSignInOption> getNewSignInOptions(JsonNode newOptions, Authc authc) {
