@@ -54,11 +54,18 @@ public class ConfigV7Test {
         } else {
             assertThat(node.get("opendistro_role").asText(), is(expected.opendistro_role));
         }
+        if (expected.session_ttl == null) {
+            // null is not persisted
+            Assert.assertNull(node.get("session_ttl"));
+        } else {
+            assertThat(node.get("session_ttl").asLong(), is(expected.session_ttl));
+        }
     }
 
     private void assertEquals(ConfigV7.Kibana expected, ConfigV7.Kibana actual) {
         assertThat(actual.multitenancy_enabled, is(expected.multitenancy_enabled));
         assertThat(expected.sign_in_options, is(actual.sign_in_options));
+        assertThat(actual.session_ttl, is(expected.session_ttl));
         if (expected.server_username == null) {
             // null is restored to default instead of null
             assertThat(actual.server_username, is(new ConfigV7.Kibana().server_username));
@@ -104,6 +111,32 @@ public class ConfigV7Test {
         json = DefaultObjectMapper.writeValueAsString(kibana, omitDefaults);
         assertEquals(kibana, DefaultObjectMapper.readTree(json));
         assertEquals(kibana, DefaultObjectMapper.readValue(json, ConfigV7.Kibana.class));
+
+        kibana.session_ttl = 1800000L;
+        json = DefaultObjectMapper.writeValueAsString(kibana, omitDefaults);
+        assertEquals(kibana, DefaultObjectMapper.readTree(json));
+        assertEquals(kibana, DefaultObjectMapper.readValue(json, ConfigV7.Kibana.class));
+    }
+
+    @Test
+    public void testDashboardsSessionTtl() throws Exception {
+        // A configuration stored before session_ttl existed loads with no value, and is written back without the field.
+        final ConfigV7.Kibana stored = DefaultObjectMapper.readValue(
+            "{\"multitenancy_enabled\":false,\"server_username\":\"kibanaserver\",\"index\":\".kibana\"}",
+            ConfigV7.Kibana.class
+        );
+        Assert.assertNull(stored.session_ttl);
+        Assert.assertNull(DefaultObjectMapper.readTree(DefaultObjectMapper.writeValueAsString(stored, omitDefaults)).get("session_ttl"));
+
+        final ConfigV7.Kibana withTtl = DefaultObjectMapper.readValue(
+            "{\"multitenancy_enabled\":false,\"session_ttl\":1800000}",
+            ConfigV7.Kibana.class
+        );
+        assertThat(withTtl.session_ttl, is(1800000L));
+        assertThat(
+            DefaultObjectMapper.readTree(DefaultObjectMapper.writeValueAsString(withTtl, omitDefaults)).get("session_ttl").asLong(),
+            is(1800000L)
+        );
     }
 
     @Test

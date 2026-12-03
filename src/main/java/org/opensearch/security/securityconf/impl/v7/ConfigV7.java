@@ -118,6 +118,10 @@ public class ConfigV7 {
         public String index = ".kibana";
         @JsonInclude(JsonInclude.Include.NON_NULL)
         public List<DashboardSignInOption> sign_in_options = Arrays.asList(DashboardSignInOption.BASIC);
+        // Wazuh (wazuh/wazuh-indexer#2191): dashboard session inactivity timeout in milliseconds. Optional, with no default:
+        // when null it is left out of the stored configuration and the dashboard uses its own setting.
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        public Long session_ttl = null;
 
         @Override
         public String toString() {
@@ -135,6 +139,8 @@ public class ConfigV7 {
                 + index
                 + ", sign_in_options="
                 + sign_in_options
+                + ", session_ttl="
+                + session_ttl
                 + "]";
         }
 

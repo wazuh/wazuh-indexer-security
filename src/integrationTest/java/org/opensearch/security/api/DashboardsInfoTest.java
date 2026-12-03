@@ -23,6 +23,7 @@ import org.opensearch.test.framework.cluster.TestRestClient;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.equalTo;
+import static org.hamcrest.Matchers.is;
 import static org.opensearch.security.OpenSearchSecurityPlugin.LEGACY_OPENDISTRO_PREFIX;
 import static org.opensearch.security.OpenSearchSecurityPlugin.PLUGINS_PREFIX;
 import static org.opensearch.security.rest.DashboardsInfoAction.DEFAULT_PASSWORD_MESSAGE;
@@ -47,6 +48,34 @@ public class DashboardsInfoTest extends AbstractApiIntegrationTest {
                 assertThat(response.getTextFromJsonBody("/password_validation_error_message"), equalTo(DEFAULT_PASSWORD_MESSAGE));
                 assertThat(response.getTextFromJsonBody("/password_validation_regex"), equalTo(DEFAULT_PASSWORD_REGEX));
             }
+        }
+    }
+
+    // Wazuh (wazuh/wazuh-indexer#2191): session_ttl is returned to any authenticated user, only when it is set.
+    @Test
+    public void testDashboardsInfoSessionTtl() throws Exception {
+        final String tenancyConfig = PLUGINS_PREFIX + "/api/tenancy/config";
+        try (
+            TestRestClient admin = localCluster.getAdminCertRestClient();
+            TestRestClient client = localCluster.getRestClient(DASHBOARDS_USER)
+        ) {
+            for (String path : List.of(PLUGINS_PREFIX + "/dashboardsinfo", LEGACY_OPENDISTRO_PREFIX + "/kibanainfo")) {
+                final var response = client.get(path);
+                assertThat(response, isOk());
+                assertThat(response.getBody(), response.bodyAsJsonNode().has("session_ttl"), is(false));
+            }
+
+            assertThat(admin.putJson(tenancyConfig, "{\"session_ttl\": 1800000}"), isOk());
+            for (String path : List.of(PLUGINS_PREFIX + "/dashboardsinfo", LEGACY_OPENDISTRO_PREFIX + "/kibanainfo")) {
+                final var response = client.get(path);
+                assertThat(response, isOk());
+                assertThat(response.getBody(), response.bodyAsJsonNode().get("session_ttl").asLong(), is(1800000L));
+            }
+
+            assertThat(admin.putJson(tenancyConfig, "{\"session_ttl\": null}"), isOk());
+            final var response = client.get(PLUGINS_PREFIX + "/dashboardsinfo");
+            assertThat(response, isOk());
+            assertThat(response.getBody(), response.bodyAsJsonNode().has("session_ttl"), is(false));
         }
     }
 }
