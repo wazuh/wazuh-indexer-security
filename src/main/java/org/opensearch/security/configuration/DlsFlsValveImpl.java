@@ -388,6 +388,10 @@ public class DlsFlsValveImpl implements DlsFlsRequestValve {
                             }
                         }
 
+                        if (containsUnsafeDlsSearchFeature(source, listener)) {
+                            return false;
+                        }
+
                         if (source.profile()) {
                             listener.onFailure(new OpenSearchSecurityException("Profiling is not supported when DLS is activated"));
                             return false;
@@ -665,6 +669,21 @@ public class DlsFlsValveImpl implements DlsFlsRequestValve {
             if (!agg.getSubAggregations().isEmpty() && containsUnsafeDlsAggregation(agg.getSubAggregations(), listener)) {
                 return true;
             }
+        }
+        return false;
+    }
+
+    /**
+     * Checks the search source for features that read outside the query under DLS.
+     * Blocks:
+     * - a suggest section, even an empty one
+     * Returns true if an unsafe feature is found (and fires listener.onFailure).
+     */
+    static boolean containsUnsafeDlsSearchFeature(SearchSourceBuilder source, ActionListener<?> listener) {
+        // Wazuh: suggesters read the term dictionary of the whole shard, and a suggest section skips the DLS query rewrite.
+        if (source.suggest() != null) {
+            listener.onFailure(new OpenSearchSecurityException("Suggesters are not supported when DLS is activated"));
+            return true;
         }
         return false;
     }

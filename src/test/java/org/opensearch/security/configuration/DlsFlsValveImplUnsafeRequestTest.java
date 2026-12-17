@@ -29,6 +29,10 @@ import org.opensearch.search.aggregations.bucket.filter.FilterAggregationBuilder
 import org.opensearch.search.aggregations.bucket.terms.SignificantTermsAggregationBuilder;
 import org.opensearch.search.aggregations.bucket.terms.SignificantTextAggregationBuilder;
 import org.opensearch.search.aggregations.bucket.terms.TermsAggregationBuilder;
+import org.opensearch.search.builder.SearchSourceBuilder;
+import org.opensearch.search.sort.SortOrder;
+import org.opensearch.search.suggest.SuggestBuilder;
+import org.opensearch.search.suggest.SuggestBuilders;
 
 import org.mockito.ArgumentCaptor;
 
@@ -143,5 +147,37 @@ public class DlsFlsValveImplUnsafeRequestTest {
         terms.subAggregation(new ParentAggregationBuilder("questions", "answer"));
 
         this.assertRefused(this.checkAggregations(terms), "parent aggregations are not supported when DLS is activated");
+    }
+
+    @Test
+    public void testTermSuggestionIsRefused() {
+        SearchSourceBuilder source = new SearchSourceBuilder().suggest(
+            new SuggestBuilder().addSuggestion("values", SuggestBuilders.termSuggestion("foo").text("bax"))
+        );
+
+        this.assertRefused(
+            DlsFlsValveImpl.containsUnsafeDlsSearchFeature(source, this.listener),
+            "Suggesters are not supported when DLS is activated"
+        );
+    }
+
+    @Test
+    public void testEmptySuggestIsRefused() {
+        SearchSourceBuilder source = new SearchSourceBuilder().query(QueryBuilders.matchAllQuery()).suggest(new SuggestBuilder());
+
+        this.assertRefused(
+            DlsFlsValveImpl.containsUnsafeDlsSearchFeature(source, this.listener),
+            "Suggesters are not supported when DLS is activated"
+        );
+    }
+
+    @Test
+    public void testSearchWithoutUnsafeFeaturesIsAllowed() {
+        SearchSourceBuilder source = new SearchSourceBuilder().query(QueryBuilders.termQuery("label", "visible"))
+            .aggregation(new TermsAggregationBuilder("labels").field("label"))
+            .sort("label", SortOrder.ASC)
+            .explain(true);
+
+        this.assertAllowed(DlsFlsValveImpl.containsUnsafeDlsSearchFeature(source, this.listener));
     }
 }

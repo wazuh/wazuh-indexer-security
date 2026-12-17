@@ -42,6 +42,7 @@ public class DlsUnsafeRequestTest extends AbstractDlsFlsTest {
     private static final String SIGNIFICANT_TEXT_REFUSED = "significant_text aggregations are not supported when DLS is activated";
     private static final String CHILDREN_REFUSED = "children aggregations are not supported when DLS is activated";
     private static final String PARENT_REFUSED = "parent aggregations are not supported when DLS is activated";
+    private static final String SUGGEST_REFUSED = "Suggesters are not supported when DLS is activated";
 
     private static final String GLOBAL_TOP_HITS = """
         {"size": 0, "aggs": {"all": {"global": {}, "aggs": {"docs": {"top_hits": {"size": 10, "_source": ["label"]}}}}}}""";
@@ -225,5 +226,44 @@ public class DlsUnsafeRequestTest extends AbstractDlsFlsTest {
         response = this.rh.executePostRequest("/deals/_search", parent, ADMIN);
         DlsUnsafeRequestTest.assertOk(response);
         Assert.assertTrue(response.getBody(), response.getBody().contains("hidden-parent"));
+    }
+
+    @Test
+    public void testSuggesters() throws Exception {
+        this.setup();
+        String termSuggester = """
+            {
+                "size": 0,
+                "suggest": {"values": {"text": "bax", "term": {"field": "foo", "min_word_length": 2, "prefix_length": 0}}}
+            }""";
+        String phraseSuggester = """
+            {
+                "size": 0,
+                "suggest": {
+                    "values": {
+                        "text": "bax",
+                        "phrase": {
+                            "field": "foo",
+                            "direct_generator": [{"field": "foo", "suggest_mode": "always", "min_word_length": 2, "prefix_length": 0}]
+                        }
+                    }
+                }
+            }""";
+        String emptySuggest = """
+            {
+                "size": 0,
+                "track_total_hits": true,
+                "query": {"match_all": {}},
+                "aggs": {"values": {"terms": {"field": "foo.keyword"}}},
+                "suggest": {}
+            }""";
+
+        DlsUnsafeRequestTest.assertRefused(this.rh.executePostRequest("/terms/_search", termSuggester, DLS_USER), SUGGEST_REFUSED, "baz");
+        DlsUnsafeRequestTest.assertRefused(this.rh.executePostRequest("/terms/_search", phraseSuggester, DLS_USER), SUGGEST_REFUSED, "baz");
+        DlsUnsafeRequestTest.assertRefused(this.rh.executePostRequest("/terms/_search", emptySuggest, DLS_USER), SUGGEST_REFUSED, "baz");
+
+        HttpResponse response = this.rh.executePostRequest("/terms/_search", termSuggester, ADMIN);
+        DlsUnsafeRequestTest.assertOk(response);
+        Assert.assertTrue(response.getBody(), response.getBody().contains("baz"));
     }
 }
