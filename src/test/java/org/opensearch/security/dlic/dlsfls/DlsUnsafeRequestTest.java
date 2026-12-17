@@ -22,6 +22,8 @@ import org.opensearch.action.support.WriteRequest.RefreshPolicy;
 import org.opensearch.common.settings.Settings;
 import org.opensearch.core.xcontent.MediaTypeRegistry;
 import org.opensearch.security.test.AbstractSecurityUnitTest;
+import org.opensearch.security.test.DynamicSecurityConfig;
+import org.opensearch.security.test.helper.cluster.ClusterConfiguration;
 import org.opensearch.security.test.helper.rest.RestHelper.HttpResponse;
 import org.opensearch.transport.client.Client;
 
@@ -35,6 +37,7 @@ import org.opensearch.transport.client.Client;
 public class DlsUnsafeRequestTest extends AbstractDlsFlsTest {
 
     private static final Header DLS_USER = AbstractSecurityUnitTest.encodeBasicHeader("dept_manager", "password");
+    private static final Header FLS_USER = AbstractSecurityUnitTest.encodeBasicHeader("dept_manager_fls", "password");
     private static final Header ADMIN = AbstractSecurityUnitTest.encodeBasicHeader("admin", "admin");
 
     private static final String GLOBAL_REFUSED = "global aggregations are not supported when DLS is activated";
@@ -43,6 +46,7 @@ public class DlsUnsafeRequestTest extends AbstractDlsFlsTest {
     private static final String CHILDREN_REFUSED = "children aggregations are not supported when DLS is activated";
     private static final String PARENT_REFUSED = "parent aggregations are not supported when DLS is activated";
     private static final String SUGGEST_REFUSED = "Suggesters are not supported when DLS is activated";
+    private static final String PIPELINE_REFUSED = "Search pipelines defined in the request are not supported when DLS is activated";
 
     private static final String GLOBAL_TOP_HITS = """
         {"size": 0, "aggs": {"all": {"global": {}, "aggs": {"docs": {"top_hits": {"size": 10, "_source": ["label"]}}}}}}""";
@@ -81,7 +85,7 @@ public class DlsUnsafeRequestTest extends AbstractDlsFlsTest {
         DlsUnsafeRequestTest.index(tc, "deals", "p2", null, """
             {"amount": 10, "label": "hidden-parent", "zip": "20002", "relation": "question"}""");
         DlsUnsafeRequestTest.index(tc, "deals", "c3", "p2", """
-            {"amount": 1500, "label": "visible-child-of-hidden", "zip": "10003", "relation": {"name": "answer", "parent": "p2"}}""");
+            {"amount": 1500, "label": "visible-child-of-p2", "zip": "10003", "relation": {"name": "answer", "parent": "p2"}}""");
     }
 
     private static void index(Client tc, String index, String id, String routing, String source) {
@@ -265,5 +269,30 @@ public class DlsUnsafeRequestTest extends AbstractDlsFlsTest {
         HttpResponse response = this.rh.executePostRequest("/terms/_search", termSuggester, ADMIN);
         DlsUnsafeRequestTest.assertOk(response);
         Assert.assertTrue(response.getBody(), response.getBody().contains("baz"));
+    }
+
+    @Test
+    public void testSearchPipelineDefinedInTheRequest() throws Exception {
+        this.setup(new DynamicSecurityConfig(), ClusterConfiguration.SEARCH_PIPELINE);
+        String pipelineInTheRequest = """
+            {
+                "search_pipeline": {"request_processors": [{"filter_query": {"query": {"match_all": {}}}}]},
+                "query": {"match_all": {}}
+            }""";
+
+        DlsUnsafeRequestTest.assertRefused(this.rh.executePostRequest("/deals/_search", pipelineInTheRequest, DLS_USER), PIPELINE_REFUSED);
+        DlsUnsafeRequestTest.assertOk(this.rh.executePostRequest("/deals/_search", pipelineInTheRequest, ADMIN));
+        DlsUnsafeRequestTest.assertOk(this.rh.executePostRequest("/deals/_search", pipelineInTheRequest, FLS_USER));
+
+        DlsUnsafeRequestTest.assertOk(this.rh.executePutRequest("/_search/pipeline/named-filter", """
+            {"request_processors": [{"filter_query": {"query": {"match_all": {}}}}]}""", ADMIN));
+        HttpResponse response = this.rh.executePostRequest(
+            "/deals/_search?search_pipeline=named-filter",
+            "{\"query\": {\"match_all\": {}}}",
+            DLS_USER
+        );
+        DlsUnsafeRequestTest.assertOk(response);
+        Assert.assertTrue(response.getBody(), response.getBody().contains("visible-parent"));
+        Assert.assertFalse(response.getBody(), response.getBody().contains("hidden"));
     }
 }

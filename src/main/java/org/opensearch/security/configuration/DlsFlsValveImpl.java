@@ -674,15 +674,23 @@ public class DlsFlsValveImpl implements DlsFlsRequestValve {
     }
 
     /**
-     * Checks the search source for features that read outside the query under DLS.
+     * Checks the search source for features that read outside the query under DLS, or that change the request after this check.
      * Blocks:
      * - a suggest section, even an empty one
+     * - a search pipeline defined in the request
      * Returns true if an unsafe feature is found (and fires listener.onFailure).
      */
     static boolean containsUnsafeDlsSearchFeature(SearchSourceBuilder source, ActionListener<?> listener) {
         // Wazuh: suggesters read the term dictionary of the whole shard, and a suggest section skips the DLS query rewrite.
         if (source.suggest() != null) {
             listener.onFailure(new OpenSearchSecurityException("Suggesters are not supported when DLS is activated"));
+            return true;
+        }
+        // Wazuh: a pipeline in the request runs after this check and can change the request, for example turn on profiling.
+        if (source.searchPipelineSource() != null) {
+            listener.onFailure(
+                new OpenSearchSecurityException("Search pipelines defined in the request are not supported when DLS is activated")
+            );
             return true;
         }
         return false;

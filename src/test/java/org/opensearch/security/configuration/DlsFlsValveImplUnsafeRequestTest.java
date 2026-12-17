@@ -15,6 +15,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 
 import org.junit.Assert;
 import org.junit.Before;
@@ -177,6 +178,24 @@ public class DlsFlsValveImplUnsafeRequestTest {
             .aggregation(new TermsAggregationBuilder("labels").field("label"))
             .sort("label", SortOrder.ASC)
             .explain(true);
+
+        this.assertAllowed(DlsFlsValveImpl.containsUnsafeDlsSearchFeature(source, this.listener));
+    }
+
+    @Test
+    public void testSearchPipelineDefinedInTheRequestIsRefused() {
+        SearchSourceBuilder source = new SearchSourceBuilder().query(QueryBuilders.matchAllQuery())
+            .searchPipelineSource(Map.of("request_processors", List.of()));
+
+        this.assertRefused(
+            DlsFlsValveImpl.containsUnsafeDlsSearchFeature(source, this.listener),
+            "Search pipelines defined in the request are not supported when DLS is activated"
+        );
+    }
+
+    @Test
+    public void testNamedSearchPipelineIsAllowed() {
+        SearchSourceBuilder source = new SearchSourceBuilder().query(QueryBuilders.matchAllQuery()).pipeline("named-filter");
 
         this.assertAllowed(DlsFlsValveImpl.containsUnsafeDlsSearchFeature(source, this.listener));
     }
