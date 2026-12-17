@@ -232,10 +232,14 @@ public class RestApiPrivilegesEvaluator {
             );
         }
 
-        // Grant permission for Account endpoint.
-        // Return null to grant access.
+        // Access to the account endpoint is granted to every authenticated user unless the method is disabled for all users
+        // with plugins.security.restapi.endpoints_disabled.global.ACCOUNT.
         if (endpoint == Endpoint.ACCOUNT) {
-            return null;
+            final List<Method> globallyDisabledMethods = this.globallyDisabledEndpoints.get(Endpoint.ACCOUNT);
+            if (globallyDisabledMethods == null || !globallyDisabledMethods.contains(request.method())) {
+                return null;
+            }
+            return "Method " + request.method().name() + " of endpoint " + endpoint.name() + " is disabled globally";
         }
 
         String roleBasedAccessFailureReason = checkRoleBasedAccessPermissions(request, endpoint);
