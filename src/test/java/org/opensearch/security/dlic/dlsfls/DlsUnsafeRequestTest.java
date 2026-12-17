@@ -47,6 +47,7 @@ public class DlsUnsafeRequestTest extends AbstractDlsFlsTest {
     private static final String PARENT_REFUSED = "parent aggregations are not supported when DLS is activated";
     private static final String SUGGEST_REFUSED = "Suggesters are not supported when DLS is activated";
     private static final String PIPELINE_REFUSED = "Search pipelines defined in the request are not supported when DLS is activated";
+    private static final String TERM_VECTORS_REFUSED = "Term vector statistics and filters are not supported when DLS is activated";
 
     private static final String GLOBAL_TOP_HITS = """
         {"size": 0, "aggs": {"all": {"global": {}, "aggs": {"docs": {"top_hits": {"size": 10, "_source": ["label"]}}}}}}""";
@@ -294,5 +295,99 @@ public class DlsUnsafeRequestTest extends AbstractDlsFlsTest {
         DlsUnsafeRequestTest.assertOk(response);
         Assert.assertTrue(response.getBody(), response.getBody().contains("visible-parent"));
         Assert.assertFalse(response.getBody(), response.getBody().contains("hidden"));
+    }
+
+    @Test
+    public void testTermVectorStatisticsAndFilters() throws Exception {
+        this.setup();
+        String termStatistics = """
+            {"doc": {"foo": "baz"}, "fields": ["foo"], "term_statistics": true}""";
+        String filter = """
+            {"doc": {"foo": "baz bar"}, "fields": ["foo"], "field_statistics": false, "filter": {"min_doc_freq": 1}}""";
+        String noStatistics = """
+            {"doc": {"foo": "baz"}, "fields": ["foo"], "term_statistics": false, "field_statistics": false}""";
+        String multiTermStatistics = """
+            {"docs": [{"_index": "terms", "doc": {"foo": "baz"}, "fields": ["foo"], "term_statistics": true}]}""";
+        String likeArtificial = """
+            {"query": {"more_like_this": {"fields": ["foo"], "like": [{"doc": {"foo": "bar"}}], "min_term_freq": 1, "min_doc_freq": 1}}}""";
+        String likeStored = """
+            {
+                "query": {
+                    "more_like_this": {
+                        "fields": ["foo"],
+                        "like": [{"_index": "terms", "_id": "0"}],
+                        "min_term_freq": 1,
+                        "min_doc_freq": 1,
+                        "include": true
+                    }
+                }
+            }""";
+
+        DlsUnsafeRequestTest.assertRefused(
+            this.rh.executePostRequest("/terms/_termvectors", termStatistics, DLS_USER),
+            TERM_VECTORS_REFUSED,
+            "doc_freq"
+        );
+        DlsUnsafeRequestTest.assertRefused(
+            this.rh.executePostRequest("/terms/_termvectors", filter, DLS_USER),
+            TERM_VECTORS_REFUSED,
+            "baz"
+        );
+        DlsUnsafeRequestTest.assertRefused(
+            this.rh.executeGetRequest("/terms/_termvectors/0?fields=foo", DLS_USER),
+            TERM_VECTORS_REFUSED,
+            "doc_count"
+        );
+
+        HttpResponse response = this.rh.executePostRequest("/_mtermvectors", multiTermStatistics, DLS_USER);
+        DlsUnsafeRequestTest.assertOk(response);
+        Assert.assertTrue(response.getBody(), response.getBody().contains(TERM_VECTORS_REFUSED));
+        Assert.assertFalse(response.getBody(), response.getBody().contains("doc_freq"));
+
+        response = this.rh.executeGetRequest("/terms/_termvectors/0?fields=foo&field_statistics=false", DLS_USER);
+        DlsUnsafeRequestTest.assertOk(response);
+        Assert.assertTrue(response.getBody(), response.getBody().contains("\"found\":true"));
+        DlsUnsafeRequestTest.assertOk(this.rh.executePostRequest("/terms/_termvectors", noStatistics, DLS_USER));
+
+        response = this.rh.executePostRequest("/terms/_search", likeArtificial, DLS_USER);
+        DlsUnsafeRequestTest.assertOk(response);
+        Assert.assertTrue(response.getBody(), response.getBody().contains("\"total\":{\"value\":1,"));
+        response = this.rh.executePostRequest("/terms/_search", likeStored, DLS_USER);
+        DlsUnsafeRequestTest.assertOk(response);
+        Assert.assertTrue(response.getBody(), response.getBody().contains("\"total\":{\"value\":1,"));
+
+        response = this.rh.executePostRequest("/terms/_termvectors", termStatistics, ADMIN);
+        DlsUnsafeRequestTest.assertOk(response);
+        Assert.assertTrue(response.getBody(), response.getBody().contains("\"doc_freq\":1"));
+    }
+
+    @Test
+    public void testUsersWithoutDlsAreNotAffected() throws Exception {
+        this.setup();
+        String global = """
+            {"size": 0, "aggs": {"all": {"global": {}}}}""";
+        String significantTerms = """
+            {
+                "size": 0,
+                "aggs": {"significant": {"significant_terms": {"field": "zip", "background_filter": {"term": {"zip": "20001"}}}}}
+            }""";
+        String termSuggester = """
+            {"size": 0, "suggest": {"zips": {"text": "10009", "term": {"field": "zip"}}}}""";
+        String termVectors = """
+            {"doc": {"zip": "20001"}, "fields": ["zip"], "term_statistics": true}""";
+        String multiTermVectors = """
+            {"docs": [{"_index": "deals", "doc": {"zip": "20001"}, "fields": ["zip"], "term_statistics": true}]}""";
+
+        DlsUnsafeRequestTest.assertOk(this.rh.executePostRequest("/deals/_search", global, FLS_USER));
+        DlsUnsafeRequestTest.assertOk(this.rh.executePostRequest("/deals/_search", significantTerms, FLS_USER));
+        DlsUnsafeRequestTest.assertOk(this.rh.executePostRequest("/deals/_search", termSuggester, FLS_USER));
+
+        HttpResponse response = this.rh.executePostRequest("/deals/_termvectors", termVectors, FLS_USER);
+        DlsUnsafeRequestTest.assertOk(response);
+        Assert.assertTrue(response.getBody(), response.getBody().contains("\"doc_freq\":1"));
+
+        response = this.rh.executePostRequest("/_mtermvectors", multiTermVectors, FLS_USER);
+        DlsUnsafeRequestTest.assertOk(response);
+        Assert.assertTrue(response.getBody(), response.getBody().contains("\"doc_freq\":1"));
     }
 }

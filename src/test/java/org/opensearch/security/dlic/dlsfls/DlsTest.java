@@ -90,7 +90,11 @@ public class DlsTest extends AbstractDlsFlsTest {
         setup();
 
         HttpResponse res;
-        res = rh.executeGetRequest("/deals/_termvectors/0?pretty=true", encodeBasicHeader("dept_manager", "password"));
+        // Wazuh: term vector statistics are refused when DLS is activated, so the DLS user turns them off.
+        res = rh.executeGetRequest(
+            "/deals/_termvectors/0?pretty=true&field_statistics=false",
+            encodeBasicHeader("dept_manager", "password")
+        );
         Assert.assertTrue(res.getBody().contains("\"found\" : false"));
 
         res = rh.executeGetRequest("/deals/_termvectors/0?pretty=true", encodeBasicHeader("admin", "admin"));

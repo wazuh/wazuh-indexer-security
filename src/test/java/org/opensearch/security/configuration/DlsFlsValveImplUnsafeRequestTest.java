@@ -11,6 +11,7 @@
 
 package org.opensearch.security.configuration;
 
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.Collection;
@@ -21,6 +22,10 @@ import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
 
+import org.opensearch.action.search.SearchRequest;
+import org.opensearch.action.termvectors.MultiTermVectorsShardRequest;
+import org.opensearch.action.termvectors.TermVectorsRequest;
+import org.opensearch.common.xcontent.XContentFactory;
 import org.opensearch.core.action.ActionListener;
 import org.opensearch.index.query.QueryBuilders;
 import org.opensearch.join.aggregations.ChildrenAggregationBuilder;
@@ -43,8 +48,8 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 /**
- * Requests that DlsFlsValveImpl refuses for a user with a DLS rule because they read documents outside the query, and requests it
- * lets through.
+ * Requests that DlsFlsValveImpl refuses for a user with a DLS rule because they read documents outside the query or change the
+ * request after the check, and requests it lets through.
  */
 public class DlsFlsValveImplUnsafeRequestTest {
 
@@ -198,5 +203,91 @@ public class DlsFlsValveImplUnsafeRequestTest {
         SearchSourceBuilder source = new SearchSourceBuilder().query(QueryBuilders.matchAllQuery()).pipeline("named-filter");
 
         this.assertAllowed(DlsFlsValveImpl.containsUnsafeDlsSearchFeature(source, this.listener));
+    }
+
+    private static MultiTermVectorsShardRequest shardRequest(TermVectorsRequest... items) throws Exception {
+        Constructor<MultiTermVectorsShardRequest> constructor = MultiTermVectorsShardRequest.class.getDeclaredConstructor(
+            String.class,
+            int.class
+        );
+        constructor.setAccessible(true);
+        MultiTermVectorsShardRequest request = constructor.newInstance("terms", 0);
+        for (int i = 0; i < items.length; i++) {
+            request.add(i, items[i]);
+        }
+        return request;
+    }
+
+    @Test
+    public void testTermVectorsWithDefaultsIsRefused() {
+        this.assertRefused(
+            DlsFlsValveImpl.containsUnsafeDlsTermVectorsRequest(new TermVectorsRequest("terms", "0"), this.listener),
+            "Term vector statistics and filters are not supported when DLS is activated"
+        );
+    }
+
+    @Test
+    public void testTermVectorsWithoutFieldStatisticsIsAllowed() {
+        TermVectorsRequest request = new TermVectorsRequest("terms", "0").fieldStatistics(false);
+
+        this.assertAllowed(DlsFlsValveImpl.containsUnsafeDlsTermVectorsRequest(request, this.listener));
+    }
+
+    @Test
+    public void testTermVectorsWithTermStatisticsIsRefused() {
+        TermVectorsRequest request = new TermVectorsRequest("terms", "0").fieldStatistics(false).termStatistics(true);
+
+        this.assertRefused(
+            DlsFlsValveImpl.containsUnsafeDlsTermVectorsRequest(request, this.listener),
+            "Term vector statistics and filters are not supported when DLS is activated"
+        );
+    }
+
+    @Test
+    public void testTermVectorsWithFilterIsRefused() {
+        TermVectorsRequest request = new TermVectorsRequest("terms", "0").fieldStatistics(false)
+            .filterSettings(new TermVectorsRequest.FilterSettings());
+
+        this.assertRefused(
+            DlsFlsValveImpl.containsUnsafeDlsTermVectorsRequest(request, this.listener),
+            "Term vector statistics and filters are not supported when DLS is activated"
+        );
+    }
+
+    @Test
+    public void testArtificialTermVectorsWithoutStatisticsIsAllowed() throws Exception {
+        TermVectorsRequest request = new TermVectorsRequest().index("terms")
+            .doc(XContentFactory.jsonBuilder().startObject().field("foo", "baz").endObject())
+            .fieldStatistics(false);
+
+        this.assertAllowed(DlsFlsValveImpl.containsUnsafeDlsTermVectorsRequest(request, this.listener));
+    }
+
+    @Test
+    public void testMultiTermVectorsShardRequestWithAnUnsafeItemIsRefused() throws Exception {
+        MultiTermVectorsShardRequest request = DlsFlsValveImplUnsafeRequestTest.shardRequest(
+            new TermVectorsRequest("terms", "0").fieldStatistics(false),
+            new TermVectorsRequest("terms", "1").fieldStatistics(false).termStatistics(true)
+        );
+
+        this.assertRefused(
+            DlsFlsValveImpl.containsUnsafeDlsTermVectorsRequest(request, this.listener),
+            "Term vector statistics and filters are not supported when DLS is activated"
+        );
+    }
+
+    @Test
+    public void testMultiTermVectorsShardRequestWithSafeItemsIsAllowed() throws Exception {
+        MultiTermVectorsShardRequest request = DlsFlsValveImplUnsafeRequestTest.shardRequest(
+            new TermVectorsRequest("terms", "0").fieldStatistics(false),
+            new TermVectorsRequest("terms", "1").fieldStatistics(false)
+        );
+
+        this.assertAllowed(DlsFlsValveImpl.containsUnsafeDlsTermVectorsRequest(request, this.listener));
+    }
+
+    @Test
+    public void testSearchRequestIsNotATermVectorsRequest() {
+        this.assertAllowed(DlsFlsValveImpl.containsUnsafeDlsTermVectorsRequest(new SearchRequest("terms"), this.listener));
     }
 }

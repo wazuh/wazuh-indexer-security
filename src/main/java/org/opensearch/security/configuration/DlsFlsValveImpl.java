@@ -37,6 +37,8 @@ import org.opensearch.action.bulk.BulkItemRequest;
 import org.opensearch.action.bulk.BulkShardRequest;
 import org.opensearch.action.get.MultiGetAction;
 import org.opensearch.action.search.SearchRequest;
+import org.opensearch.action.termvectors.MultiTermVectorsShardRequest;
+import org.opensearch.action.termvectors.TermVectorsRequest;
 import org.opensearch.action.update.UpdateRequest;
 import org.opensearch.cluster.metadata.IndexNameExpressionResolver;
 import org.opensearch.cluster.service.ClusterService;
@@ -399,6 +401,10 @@ public class DlsFlsValveImpl implements DlsFlsRequestValve {
 
                     }
                 }
+
+                if (containsUnsafeDlsTermVectorsRequest(request, listener)) {
+                    return false;
+                }
             }
 
             if (doFilterLevelDls && hasDlsRestrictions) {
@@ -696,6 +702,31 @@ public class DlsFlsValveImpl implements DlsFlsRequestValve {
         return false;
     }
 
+    /**
+     * Checks a term vectors request, or each item of a multi term vectors shard request, for statistics or filters under DLS.
+     * Returns true if one asks for them (and fires listener.onFailure).
+     */
+    static boolean containsUnsafeDlsTermVectorsRequest(ActionRequest request, ActionListener<?> listener) {
+        List<TermVectorsRequest> items;
+        if (request instanceof TermVectorsRequest) {
+            items = List.of((TermVectorsRequest) request);
+        } else if (request instanceof MultiTermVectorsShardRequest) {
+            items = MultiTermVectorsShardRequestGetter.getRequests((MultiTermVectorsShardRequest) request);
+        } else {
+            return false;
+        }
+        for (TermVectorsRequest item : items) {
+            // Wazuh: term and field statistics, and the filter that uses them, are computed over every document of the shard.
+            if (item.termStatistics() || item.fieldStatistics() || item.filterSettings() != null) {
+                listener.onFailure(
+                    new OpenSearchSecurityException("Term vector statistics and filters are not supported when DLS is activated")
+                );
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static class BucketMerger implements Consumer<Bucket> {
         private Comparator<MultiBucketsAggregation.Bucket> comparator;
         private StringTerms.Bucket bucket = null;
@@ -809,6 +840,17 @@ public class DlsFlsValveImpl implements DlsFlsRequestValve {
 
         public static DocValueFormat getDocValueFormat(StringTerms.Bucket bucket) {
             return getFieldValue(FORMAT, bucket);
+        }
+    }
+
+    // Wazuh: MultiTermVectorsShardRequest exposes its items only to its own package.
+    private static class MultiTermVectorsShardRequestGetter {
+        private static final Field REQUESTS = StringTermsGetter.getField(MultiTermVectorsShardRequest.class, "requests");
+
+        private MultiTermVectorsShardRequestGetter() {}
+
+        public static List<TermVectorsRequest> getRequests(MultiTermVectorsShardRequest request) {
+            return StringTermsGetter.getFieldValue(REQUESTS, request);
         }
     }
 
