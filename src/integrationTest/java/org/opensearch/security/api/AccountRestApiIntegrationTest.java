@@ -178,6 +178,38 @@ public class AccountRestApiIntegrationTest extends AbstractApiIntegrationTest {
     }
 
     @Test
+    public void changeAccountPasswordWithNameParameterIsRejected() throws Exception {
+        final var username = "name-param-user";
+        final var password = "Qv7#kTz9!mWx2LpR";
+        final var similarPassword = "name-param-user-9Kd#Lm2";
+        try (TestRestClient client = localCluster.getRestClient(ADMIN_USER)) {
+            assertThat(
+                client.putJson(
+                    this.apiPath("internalusers", username),
+                    (builder, params) -> builder.startObject().field("password", password).endObject()
+                ),
+                isCreated()
+            );
+        }
+        try (TestRestClient client = localCluster.getRestClient(username, password)) {
+            assertThat(
+                client.putJson(this.accountPath(), this.changePasswordPayload(password, similarPassword)),
+                isBadRequest("/reason", "Password is similar to user name")
+            );
+            assertThat(
+                client.putJson(this.accountPath() + "?name=zzz", this.changePasswordPayload(password, similarPassword)),
+                isBadRequest("/error/reason", "unrecognized parameter")
+            );
+        }
+        try (TestRestClient client = localCluster.getRestClient(username, similarPassword)) {
+            assertThat(client.get(this.accountPath()), isUnauthorized());
+        }
+        try (TestRestClient client = localCluster.getRestClient(username, password)) {
+            assertThat(client.get(this.accountPath()), isOk());
+        }
+    }
+
+    @Test
     public void testPutAccountRetainsAccountInformation() throws Exception {
         final var username = "test";
         final String password = randomAlphabetic(10);
