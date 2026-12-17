@@ -38,6 +38,8 @@ public class DlsUnsafeRequestTest extends AbstractDlsFlsTest {
     private static final Header ADMIN = AbstractSecurityUnitTest.encodeBasicHeader("admin", "admin");
 
     private static final String GLOBAL_REFUSED = "global aggregations are not supported when DLS is activated";
+    private static final String SIGNIFICANT_TERMS_REFUSED = "significant_terms aggregations are not supported when DLS is activated";
+    private static final String SIGNIFICANT_TEXT_REFUSED = "significant_text aggregations are not supported when DLS is activated";
 
     private static final String GLOBAL_TOP_HITS = """
         {"size": 0, "aggs": {"all": {"global": {}, "aggs": {"docs": {"top_hits": {"size": 10, "_source": ["label"]}}}}}}""";
@@ -89,10 +91,13 @@ public class DlsUnsafeRequestTest extends AbstractDlsFlsTest {
         tc.index(request).actionGet();
     }
 
-    private static void assertRefused(HttpResponse response, String message) {
+    private static void assertRefused(HttpResponse response, String message, String... hiddenValues) {
         Assert.assertEquals(response.getBody(), HttpStatus.SC_INTERNAL_SERVER_ERROR, response.getStatusCode());
         Assert.assertTrue(response.getBody(), response.getBody().contains(message));
         Assert.assertFalse(response.getBody(), response.getBody().contains("hidden"));
+        for (String hiddenValue : hiddenValues) {
+            Assert.assertFalse(response.getBody(), response.getBody().contains(hiddenValue));
+        }
     }
 
     private static void assertOk(HttpResponse response) {
@@ -115,5 +120,78 @@ public class DlsUnsafeRequestTest extends AbstractDlsFlsTest {
         response = this.rh.executePostRequest("/deals/_search/template", template, ADMIN);
         DlsUnsafeRequestTest.assertOk(response);
         Assert.assertTrue(response.getBody(), response.getBody().contains("hidden-child"));
+    }
+
+    @Test
+    public void testSignificantAggregations() throws Exception {
+        this.setup();
+        String backgroundFilter = """
+            {
+                "size": 0,
+                "aggs": {
+                    "significant": {
+                        "significant_terms": {"field": "foo.keyword", "background_filter": {"term": {"foo.keyword": "baz"}}}
+                    }
+                }
+            }""";
+        String negatives = """
+            {
+                "size": 0,
+                "aggs": {
+                    "significant": {
+                        "significant_terms": {"field": "termY", "min_doc_count": 0, "mutual_information": {"include_negatives": true}}
+                    }
+                }
+            }""";
+        String negativesUnderFilter = """
+            {
+                "size": 0,
+                "aggs": {
+                    "visible": {
+                        "filter": {"match_all": {}},
+                        "aggs": {
+                            "significant": {
+                                "significant_terms": {
+                                    "field": "termY",
+                                    "min_doc_count": 0,
+                                    "mutual_information": {"include_negatives": true}
+                                }
+                            }
+                        }
+                    }
+                }
+            }""";
+        String significantText = """
+            {"size": 0, "aggs": {"significant": {"significant_text": {"field": "foo"}}}}""";
+
+        DlsUnsafeRequestTest.assertRefused(
+            this.rh.executePostRequest("/terms/_search", backgroundFilter, DLS_USER),
+            SIGNIFICANT_TERMS_REFUSED,
+            "bg_count",
+            "baz"
+        );
+        DlsUnsafeRequestTest.assertRefused(
+            this.rh.executePostRequest("/logs/_search", negatives, DLS_USER),
+            SIGNIFICANT_TERMS_REFUSED,
+            "\"Y\"",
+            "\"Z\""
+        );
+        DlsUnsafeRequestTest.assertRefused(
+            this.rh.executePostRequest("/logs/_search", negativesUnderFilter, DLS_USER),
+            SIGNIFICANT_TERMS_REFUSED,
+            "\"Y\"",
+            "\"Z\""
+        );
+        DlsUnsafeRequestTest.assertRefused(
+            this.rh.executePostRequest("/terms/_search", significantText, DLS_USER),
+            SIGNIFICANT_TEXT_REFUSED,
+            "bg_count",
+            "baz"
+        );
+
+        DlsUnsafeRequestTest.assertOk(this.rh.executePostRequest("/terms/_search", backgroundFilter, ADMIN));
+        DlsUnsafeRequestTest.assertOk(this.rh.executePostRequest("/logs/_search", negatives, ADMIN));
+        DlsUnsafeRequestTest.assertOk(this.rh.executePostRequest("/logs/_search", negativesUnderFilter, ADMIN));
+        DlsUnsafeRequestTest.assertOk(this.rh.executePostRequest("/terms/_search", significantText, ADMIN));
     }
 }

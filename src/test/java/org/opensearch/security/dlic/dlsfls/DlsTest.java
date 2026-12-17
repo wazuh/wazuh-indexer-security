@@ -437,29 +437,36 @@ public class DlsTest extends AbstractDlsFlsTest {
         Assert.assertTrue(response4.getBody(), response4.getBody().contains("\"key\":\"D\""));
         Assert.assertFalse(response4.getBody(), response4.getBody().contains("\"key\":\"E\""));
 
-        // Significant Text Aggregation is not impacted.
-        // Non-admin user with setting "min_doc_count=0". Expected to only have access to buckets for dept_manager".
+        // Wazuh: Significant Terms Aggregation is refused when DLS is activated, with or without "min_doc_count".
+        // Non-admin user with setting "min_doc_count=0". Expected to get error message "significant_terms aggregations are not supported
+        // when DLS is activated".
         String query3 = """
             {"size":100,"aggregations":{"significant_termX":{"significant_terms":{"field":"termX.keyword","min_doc_count":0}}}}
             """;
         HttpResponse response5 = rh.executePostRequest("logs*/_search", query3, encodeBasicHeader("dept_manager", "password"));
 
-        assertThat(response5.getStatusCode(), is(HttpStatus.SC_OK));
-        Assert.assertTrue(response5.getBody(), response5.getBody().contains("\"termX\":\"A\""));
+        assertThat(response5.getStatusCode(), is(HttpStatus.SC_INTERNAL_SERVER_ERROR));
+        Assert.assertTrue(
+            response5.getBody(),
+            response5.getBody().contains("significant_terms aggregations are not supported when DLS is activated")
+        );
         Assert.assertFalse(response5.getBody(), response5.getBody().contains("\"termX\":\"B\""));
         Assert.assertFalse(response5.getBody(), response5.getBody().contains("\"termX\":\"C\""));
         Assert.assertFalse(response5.getBody(), response5.getBody().contains("\"termX\":\"D\""));
         Assert.assertFalse(response5.getBody(), response5.getBody().contains("\"termX\":\"E\""));
 
-        // Non-admin user without setting "min_doc_count". Expected to only have access to buckets for dept_manager".
+        // Non-admin user without setting "min_doc_count". Expected to get the same error message.
         String query4 = """
             {"size":100,"aggregations":{"significant_termX":{"significant_terms":{"field":"termX.keyword"}}}}
             """;
 
         HttpResponse response6 = rh.executePostRequest("logs*/_search", query4, encodeBasicHeader("dept_manager", "password"));
 
-        assertThat(response6.getStatusCode(), is(HttpStatus.SC_OK));
-        Assert.assertTrue(response6.getBody(), response6.getBody().contains("\"termX\":\"A\""));
+        assertThat(response6.getStatusCode(), is(HttpStatus.SC_INTERNAL_SERVER_ERROR));
+        Assert.assertTrue(
+            response6.getBody(),
+            response6.getBody().contains("significant_terms aggregations are not supported when DLS is activated")
+        );
         Assert.assertFalse(response6.getBody(), response6.getBody().contains("\"termX\":\"B\""));
         Assert.assertFalse(response6.getBody(), response6.getBody().contains("\"termX\":\"C\""));
         Assert.assertFalse(response6.getBody(), response6.getBody().contains("\"termX\":\"D\""));

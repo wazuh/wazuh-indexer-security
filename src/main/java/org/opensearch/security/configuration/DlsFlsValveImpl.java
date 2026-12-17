@@ -60,6 +60,7 @@ import org.opensearch.search.aggregations.bucket.sampler.DiversifiedAggregationB
 import org.opensearch.search.aggregations.bucket.terms.InternalTerms;
 import org.opensearch.search.aggregations.bucket.terms.MultiTermsAggregationBuilder;
 import org.opensearch.search.aggregations.bucket.terms.SignificantTermsAggregationBuilder;
+import org.opensearch.search.aggregations.bucket.terms.SignificantTextAggregationBuilder;
 import org.opensearch.search.aggregations.bucket.terms.StringTerms;
 import org.opensearch.search.aggregations.bucket.terms.StringTerms.Bucket;
 import org.opensearch.search.aggregations.bucket.terms.TermsAggregationBuilder;
@@ -632,6 +633,8 @@ public class DlsFlsValveImpl implements DlsFlsRequestValve {
      * - GlobalAggregationBuilder (ignores DLS query filter entirely)
      * - TermsAggregationBuilder with min_doc_count == 0 (leaks field values from restricted docs)
      * - MultiTermsAggregationBuilder with min_doc_count == 0 (same as above)
+     * - SignificantTermsAggregationBuilder (background statistics cover every document of the shard)
+     * - SignificantTextAggregationBuilder (same as above)
      * Returns true if an unsafe aggregation is found (and fires listener.onFailure).
      */
     private boolean containsUnsafeDlsAggregation(Collection<AggregationBuilder> aggregations, ActionListener<?> listener) {
@@ -646,6 +649,11 @@ public class DlsFlsValveImpl implements DlsFlsRequestValve {
             }
             if (agg instanceof MultiTermsAggregationBuilder && ((MultiTermsAggregationBuilder) agg).minDocCount() == 0) {
                 listener.onFailure(new OpenSearchException("min_doc_count 0 is not supported when DLS is activated"));
+                return true;
+            }
+            // Wazuh: the background statistics of these aggregations cover every document of the shard.
+            if (agg instanceof SignificantTermsAggregationBuilder || agg instanceof SignificantTextAggregationBuilder) {
+                listener.onFailure(new OpenSearchException(agg.getType() + " aggregations are not supported when DLS is activated"));
                 return true;
             }
             if (!agg.getSubAggregations().isEmpty() && containsUnsafeDlsAggregation(agg.getSubAggregations(), listener)) {
