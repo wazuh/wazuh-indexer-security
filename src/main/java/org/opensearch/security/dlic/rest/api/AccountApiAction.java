@@ -163,21 +163,12 @@ public class AccountApiAction extends AbstractApiAction {
         final var username = securityConfiguration.entityName();
         final var securityJsonNode = new SecurityJsonNode(securityConfiguration.requestContent());
         final var internalUserEntry = (Hashed) securityConfiguration.configuration().getCEntry(username);
-        // if password is set, it takes precedence over hash
+        // Only a password, which the request content validator checks against the password policy, sets the new hash.
         final var password = securityJsonNode.get("password").asString();
-        final String hash;
         if (Strings.isNullOrEmpty(password)) {
-            hash = securityJsonNode.get("hash").asString();
-        } else {
-            hash = passwordHasher.hash(password.toCharArray());
+            return ValidationResult.error(RestStatus.BAD_REQUEST, badRequestMessage("Provided password cannot be null/empty."));
         }
-        if (Strings.isNullOrEmpty(hash)) {
-            return ValidationResult.error(
-                RestStatus.BAD_REQUEST,
-                badRequestMessage("Both provided password and hash cannot be null/empty.")
-            );
-        }
-        internalUserEntry.setHash(hash);
+        internalUserEntry.setHash(this.passwordHasher.hash(password.toCharArray()));
         return ValidationResult.success(securityConfiguration);
     }
 
@@ -216,7 +207,7 @@ public class AccountApiAction extends AbstractApiAction {
 
                     @Override
                     public Map<String, RequestContentValidator.DataType> allowedKeys() {
-                        return ImmutableMap.of("hash", DataType.STRING, "password", DataType.STRING, "current_password", DataType.STRING);
+                        return ImmutableMap.of("password", DataType.STRING, "current_password", DataType.STRING);
                     }
                 });
             }

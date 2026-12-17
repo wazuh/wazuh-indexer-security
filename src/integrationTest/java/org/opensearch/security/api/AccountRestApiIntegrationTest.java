@@ -129,15 +129,51 @@ public class AccountRestApiIntegrationTest extends AbstractApiIntegrationTest {
     private void verifyPasswordCanBeChanged() throws Exception {
         final var newPassword = randomAlphabetic(10);
         try (TestRestClient client = localCluster.getRestClient(TEST_USER, TEST_USER_PASSWORD)) {
-            HttpResponse resp = client.putJson(
-                accountPath(),
-                changePasswordWithHashPayload(TEST_USER_PASSWORD, passwordHasher.hash(newPassword.toCharArray()))
-            );
+            HttpResponse resp = client.putJson(this.accountPath(), this.changePasswordPayload(TEST_USER_PASSWORD, newPassword));
             assertThat(resp, isOk());
         }
         try (TestRestClient client = localCluster.getRestClient(TEST_USER, newPassword)) {
             HttpResponse resp = client.putJson(accountPath(), changePasswordPayload(newPassword, TEST_USER_NEW_PASSWORD));
             assertThat(resp, isOk());
+        }
+    }
+
+    @Test
+    public void changeAccountPasswordWithHashIsRejected() throws Exception {
+        final var username = "hash-user";
+        final var password = randomAlphabetic(10);
+        final var hash = passwordHasher.hash("a".toCharArray());
+        try (TestRestClient client = localCluster.getRestClient(ADMIN_USER)) {
+            assertThat(
+                client.putJson(
+                    this.apiPath("internalusers", username),
+                    (builder, params) -> builder.startObject().field("password", password).endObject()
+                ),
+                isCreated()
+            );
+        }
+        try (TestRestClient client = localCluster.getRestClient(username, password)) {
+            assertThat(
+                client.putJson(this.accountPath(), this.changePasswordWithHashPayload(password, hash)),
+                isBadRequest("/invalid_keys/keys", "hash")
+            );
+            assertThat(
+                client.putJson(
+                    this.accountPath(),
+                    (builder, params) -> builder.startObject()
+                        .field("current_password", password)
+                        .field("password", randomAlphabetic(10))
+                        .field("hash", hash)
+                        .endObject()
+                ),
+                isBadRequest("/invalid_keys/keys", "hash")
+            );
+        }
+        try (TestRestClient client = localCluster.getRestClient(username, "a")) {
+            assertThat(client.get(this.accountPath()), isUnauthorized());
+        }
+        try (TestRestClient client = localCluster.getRestClient(username, password)) {
+            assertThat(client.get(this.accountPath()), isOk());
         }
     }
 
