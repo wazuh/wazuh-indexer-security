@@ -27,10 +27,20 @@ import org.opensearch.security.ssl.transport.SSLConfig;
 import org.opensearch.security.support.ConfigConstants;
 import org.opensearch.threadpool.ThreadPool;
 
+import io.netty.buffer.Unpooled;
+import io.netty.channel.ChannelFutureListener;
 import io.netty.channel.ChannelHandler.Sharable;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.SimpleChannelInboundHandler;
+import io.netty.handler.codec.http.DefaultFullHttpRequest;
+import io.netty.handler.codec.http.DefaultHttpHeaders;
+import io.netty.handler.codec.http.FullHttpRequest;
+import io.netty.handler.codec.http.HttpContent;
 import io.netty.handler.codec.http.HttpRequest;
+import io.netty.handler.codec.http.HttpUtil;
+import io.netty.handler.codec.http.LastHttpContent;
+import io.netty.handler.codec.http2.Http2StreamChannel;
+import io.netty.util.Attribute;
 import io.netty.util.AttributeKey;
 import io.netty.util.ReferenceCountUtil;
 
@@ -43,6 +53,8 @@ public class Netty4HttpRequestHeaderVerifier extends SimpleChannelInboundHandler
     );
     public static final AttributeKey<Set<String>> UNCONSUMED_PARAMS = AttributeKey.newInstance("opensearch-http-request-consumed-params");
     public static final AttributeKey<SecurityResponse> EARLY_RESPONSE = AttributeKey.newInstance("opensearch-http-early-response");
+    // Set while the content of a request that failed authentication is dropped: TRUE closes the connection after the last content
+    private static final AttributeKey<Boolean> SKIP_CONTENT = AttributeKey.newInstance("opensearch-http-skip-request-content");
 
     private final SecurityRestFilter restFilter;
     private final ThreadPool threadPool;
@@ -66,6 +78,22 @@ public class Netty4HttpRequestHeaderVerifier extends SimpleChannelInboundHandler
     }
 
     @Override
+    public void channelRead(ChannelHandlerContext ctx, Object msg) throws Exception {
+        final Attribute<Boolean> skipContent = ctx.channel().attr(Netty4HttpRequestHeaderVerifier.SKIP_CONTENT);
+        if (skipContent.get() != null && msg instanceof HttpContent && !(msg instanceof HttpRequest)) {
+            ReferenceCountUtil.release(msg);
+            if (msg instanceof LastHttpContent) {
+                final Boolean closeAfterContent = skipContent.getAndSet(null);
+                if (Boolean.TRUE.equals(closeAfterContent)) {
+                    ctx.writeAndFlush(Unpooled.EMPTY_BUFFER).addListener(ChannelFutureListener.CLOSE);
+                }
+            }
+            return;
+        }
+        super.channelRead(ctx, msg);
+    }
+
+    @Override
     public void channelRead0(ChannelHandlerContext ctx, HttpRequest msg) throws Exception {
         // DefaultHttpRequest should always be first and contain headers
         ReferenceCountUtil.retain(msg);
@@ -83,6 +111,7 @@ public class Netty4HttpRequestHeaderVerifier extends SimpleChannelInboundHandler
 
         final SecurityRequestChannel requestChannel = SecurityRequestFactory.from(msg, httpChannel);
         ThreadContext threadContext = threadPool.getThreadContext();
+        SecurityResponse earlyResponse = null;
         try (ThreadContext.StoredContext ignore = threadPool.getThreadContext().stashContext()) {
             injectUser(msg, threadContext);
 
@@ -94,8 +123,10 @@ public class Netty4HttpRequestHeaderVerifier extends SimpleChannelInboundHandler
             ThreadContext.StoredContext contextToRestore = threadPool.getThreadContext().newStoredContext(false, true);
             ctx.channel().attr(Netty4HttpRequestHeaderVerifier.CONTEXT_TO_RESTORE).set(contextToRestore);
 
-            requestChannel.getQueuedResponse()
-                .ifPresent(response -> ctx.channel().attr(Netty4HttpRequestHeaderVerifier.EARLY_RESPONSE).set(response));
+            earlyResponse = requestChannel.getQueuedResponse().orElse(null);
+            if (earlyResponse != null) {
+                ctx.channel().attr(Netty4HttpRequestHeaderVerifier.EARLY_RESPONSE).set(earlyResponse);
+            }
 
             boolean shouldSkipAuthentication = SecurityRestUtils.shouldSkipAuthentication(requestChannel);
             boolean shouldDecompress = !shouldSkipAuthentication && requestChannel.getQueuedResponse().isEmpty();
@@ -106,12 +137,43 @@ public class Netty4HttpRequestHeaderVerifier extends SimpleChannelInboundHandler
                 ctx.channel().attr(Netty4HttpRequestHeaderVerifier.IS_AUTHENTICATED).set(Boolean.TRUE);
             }
         } catch (final OpenSearchSecurityException e) {
-            final SecurityResponse earlyResponse = new SecurityResponse(ExceptionsHelper.status(e).getStatus(), e);
+            earlyResponse = new SecurityResponse(ExceptionsHelper.status(e).getStatus(), e);
             ctx.channel().attr(Netty4HttpRequestHeaderVerifier.EARLY_RESPONSE).set(earlyResponse);
         } catch (final SecurityRequestChannelUnsupported srcu) {
             // Use defaults for unsupported channels
         } finally {
-            ctx.fireChannelRead(msg);
+            if (earlyResponse != null && !(msg instanceof FullHttpRequest)) {
+                Netty4HttpRequestHeaderVerifier.forwardWithoutContent(ctx, msg, earlyResponse);
+            } else {
+                ctx.fireChannelRead(msg);
+            }
+        }
+    }
+
+    private static void forwardWithoutContent(ChannelHandlerContext ctx, HttpRequest request, SecurityResponse earlyResponse) {
+        final boolean http1 = !(ctx.channel() instanceof Http2StreamChannel);
+        final boolean expectsContinue = http1 && HttpUtil.is100ContinueExpected(request);
+        final boolean closeAfterContent = http1 && (expectsContinue || !HttpUtil.isKeepAlive(request));
+        final FullHttpRequest withoutContent = new DefaultFullHttpRequest(
+            request.protocolVersion(),
+            request.method(),
+            request.uri(),
+            Unpooled.EMPTY_BUFFER,
+            request.headers(),
+            new DefaultHttpHeaders()
+        );
+        withoutContent.setDecoderResult(request.decoderResult());
+        if (closeAfterContent) {
+            // The connection is closed here once the content is dropped, not by the REST layer right after the answer,
+            // so that a client that sends the whole request before reading still gets the answer
+            earlyResponse.addHeader("Connection", "close");
+            HttpUtil.setKeepAlive(withoutContent, true);
+        }
+        ctx.channel().attr(Netty4HttpRequestHeaderVerifier.SKIP_CONTENT).set(closeAfterContent);
+        ctx.fireChannelRead(withoutContent);
+        if (expectsContinue && ctx.channel().attr(Netty4HttpRequestHeaderVerifier.EARLY_RESPONSE).get() == earlyResponse) {
+            // Another handler answered without the stored response, so the answer does not announce the close
+            ctx.writeAndFlush(Unpooled.EMPTY_BUFFER).addListener(ChannelFutureListener.CLOSE);
         }
     }
 
