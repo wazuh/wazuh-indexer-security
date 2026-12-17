@@ -90,7 +90,11 @@ public class DlsTest extends AbstractDlsFlsTest {
         setup();
 
         HttpResponse res;
-        res = rh.executeGetRequest("/deals/_termvectors/0?pretty=true", encodeBasicHeader("dept_manager", "password"));
+        // Wazuh: term vector statistics are refused when DLS is activated, so the DLS user turns them off.
+        res = rh.executeGetRequest(
+            "/deals/_termvectors/0?pretty=true&field_statistics=false",
+            encodeBasicHeader("dept_manager", "password")
+        );
         Assert.assertTrue(res.getBody().contains("\"found\" : false"));
 
         res = rh.executeGetRequest("/deals/_termvectors/0?pretty=true", encodeBasicHeader("admin", "admin"));
@@ -437,29 +441,36 @@ public class DlsTest extends AbstractDlsFlsTest {
         Assert.assertTrue(response4.getBody(), response4.getBody().contains("\"key\":\"D\""));
         Assert.assertFalse(response4.getBody(), response4.getBody().contains("\"key\":\"E\""));
 
-        // Significant Text Aggregation is not impacted.
-        // Non-admin user with setting "min_doc_count=0". Expected to only have access to buckets for dept_manager".
+        // Wazuh: Significant Terms Aggregation is refused when DLS is activated, with or without "min_doc_count".
+        // Non-admin user with setting "min_doc_count=0". Expected to get error message "significant_terms aggregations are not supported
+        // when DLS is activated".
         String query3 = """
             {"size":100,"aggregations":{"significant_termX":{"significant_terms":{"field":"termX.keyword","min_doc_count":0}}}}
             """;
         HttpResponse response5 = rh.executePostRequest("logs*/_search", query3, encodeBasicHeader("dept_manager", "password"));
 
-        assertThat(response5.getStatusCode(), is(HttpStatus.SC_OK));
-        Assert.assertTrue(response5.getBody(), response5.getBody().contains("\"termX\":\"A\""));
+        assertThat(response5.getStatusCode(), is(HttpStatus.SC_INTERNAL_SERVER_ERROR));
+        Assert.assertTrue(
+            response5.getBody(),
+            response5.getBody().contains("significant_terms aggregations are not supported when DLS is activated")
+        );
         Assert.assertFalse(response5.getBody(), response5.getBody().contains("\"termX\":\"B\""));
         Assert.assertFalse(response5.getBody(), response5.getBody().contains("\"termX\":\"C\""));
         Assert.assertFalse(response5.getBody(), response5.getBody().contains("\"termX\":\"D\""));
         Assert.assertFalse(response5.getBody(), response5.getBody().contains("\"termX\":\"E\""));
 
-        // Non-admin user without setting "min_doc_count". Expected to only have access to buckets for dept_manager".
+        // Non-admin user without setting "min_doc_count". Expected to get the same error message.
         String query4 = """
             {"size":100,"aggregations":{"significant_termX":{"significant_terms":{"field":"termX.keyword"}}}}
             """;
 
         HttpResponse response6 = rh.executePostRequest("logs*/_search", query4, encodeBasicHeader("dept_manager", "password"));
 
-        assertThat(response6.getStatusCode(), is(HttpStatus.SC_OK));
-        Assert.assertTrue(response6.getBody(), response6.getBody().contains("\"termX\":\"A\""));
+        assertThat(response6.getStatusCode(), is(HttpStatus.SC_INTERNAL_SERVER_ERROR));
+        Assert.assertTrue(
+            response6.getBody(),
+            response6.getBody().contains("significant_terms aggregations are not supported when DLS is activated")
+        );
         Assert.assertFalse(response6.getBody(), response6.getBody().contains("\"termX\":\"B\""));
         Assert.assertFalse(response6.getBody(), response6.getBody().contains("\"termX\":\"C\""));
         Assert.assertFalse(response6.getBody(), response6.getBody().contains("\"termX\":\"D\""));
@@ -582,5 +593,255 @@ public class DlsTest extends AbstractDlsFlsTest {
         Assert.assertTrue(response16.getBody(), response16.getBody().contains("\"termX\":\"C\""));
         Assert.assertTrue(response16.getBody(), response16.getBody().contains("\"termX\":\"D\""));
         Assert.assertTrue(response16.getBody(), response16.getBody().contains("\"termX\":\"E\""));
+    }
+
+    @Test
+    public void testDlsWithGlobalAggregation() throws Exception {
+        setup();
+
+        // Global aggregation bypasses the query filter entirely, which would leak
+        // DLS-restricted documents.
+        // Non-admin user with global aggregation. Expected to get error.
+        String queryGlobal = """
+            {
+                "size": 0,
+                "query": {"match_all": {}},
+                "aggs": {
+                    "all_docs": {
+                        "global": {},
+                        "aggs": {
+                            "total_amount": {"sum": {"field": "amount"}}
+                        }
+                    }
+                }
+            }
+            """;
+
+        HttpResponse response = rh.executePostRequest("/deals/_search", queryGlobal, encodeBasicHeader("dept_manager", "password"));
+
+        assertThat(response.getStatusCode(), is(HttpStatus.SC_INTERNAL_SERVER_ERROR));
+        Assert.assertTrue(response.getBody(), response.getBody().contains("global aggregations are not supported when DLS is activated"));
+
+        // Admin user with global aggregation. Expected to succeed since admin bypasses DLS.
+        HttpResponse adminResponse = rh.executePostRequest("/deals/_search", queryGlobal, encodeBasicHeader("admin", "admin"));
+
+        assertThat(adminResponse.getStatusCode(), is(HttpStatus.SC_OK));
+    }
+
+    @Test
+    public void testDlsWithNestedUnsafeAggregation() throws Exception {
+        setup();
+
+        try (Client client = getClient()) {
+            client.admin().indices().create(new CreateIndexRequest("logs").simpleMapping("termX", "type=keyword")).actionGet();
+
+            for (int i = 0; i < 3; i++) {
+                client.index(
+                    new IndexRequest("logs").setRefreshPolicy(RefreshPolicy.IMMEDIATE)
+                        .source("amount", i, "termX", "A", "timestamp", "2022-01-06T09:05:00Z")
+                ).actionGet();
+            }
+        }
+
+        // Terms aggregation with min_doc_count=0 nested under a date_histogram.
+        // The recursive check should catch this.
+        String queryNestedTerms = """
+            {
+                "size": 0,
+                "aggs": {
+                    "by_date": {
+                        "date_histogram": {
+                            "field": "timestamp",
+                            "calendar_interval": "month"
+                        },
+                        "aggs": {
+                            "by_term": {
+                                "terms": {
+                                    "field": "termX",
+                                    "min_doc_count": 0
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            """;
+
+        HttpResponse response = rh.executePostRequest("logs*/_search", queryNestedTerms, encodeBasicHeader("dept_manager", "password"));
+
+        assertThat(response.getStatusCode(), is(HttpStatus.SC_INTERNAL_SERVER_ERROR));
+        Assert.assertTrue(response.getBody(), response.getBody().contains("min_doc_count 0 is not supported when DLS is activated"));
+
+        // Admin user should succeed
+        HttpResponse adminResponse = rh.executePostRequest("logs*/_search", queryNestedTerms, encodeBasicHeader("admin", "admin"));
+
+        assertThat(adminResponse.getStatusCode(), is(HttpStatus.SC_OK));
+    }
+
+    @Test
+    public void testDlsWithNestedGlobalAggregation() throws Exception {
+        setup();
+
+        // Global aggregation nested under a filter aggregation. The recursive check should catch this.
+        String queryNestedGlobal = """
+            {
+                "size": 0,
+                "aggs": {
+                    "my_filter": {
+                        "filter": {"match_all": {}},
+                        "aggs": {
+                            "all_docs": {
+                                "global": {},
+                                "aggs": {
+                                    "total": {"sum": {"field": "amount"}}
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            """;
+
+        HttpResponse response = rh.executePostRequest("/deals/_search", queryNestedGlobal, encodeBasicHeader("dept_manager", "password"));
+
+        assertThat(response.getStatusCode(), is(HttpStatus.SC_INTERNAL_SERVER_ERROR));
+        Assert.assertTrue(response.getBody(), response.getBody().contains("global aggregations are not supported when DLS is activated"));
+
+        // Admin bypasses DLS, but OpenSearch itself rejects `global` as a sub-aggregation
+        // (it must be top-level), so the request still returns 500 — with a different error
+        // than the DLS block. Assert the response is NOT our DLS error, proving dept_manager's
+        // 500 above came from the security layer.
+        HttpResponse adminResponse = rh.executePostRequest("/deals/_search", queryNestedGlobal, encodeBasicHeader("admin", "admin"));
+
+        Assert.assertFalse(
+            adminResponse.getBody(),
+            adminResponse.getBody().contains("global aggregations are not supported when DLS is activated")
+        );
+    }
+
+    @Test
+    public void testDlsWithMultiTermsMinDocCountZero() throws Exception {
+        setup();
+
+        try (Client client = getClient()) {
+            client.admin()
+                .indices()
+                .create(new CreateIndexRequest("logs").simpleMapping("termX", "type=keyword", "termY", "type=keyword"))
+                .actionGet();
+
+            for (int i = 0; i < 3; i++) {
+                client.index(
+                    new IndexRequest("logs").setRefreshPolicy(RefreshPolicy.IMMEDIATE)
+                        .source("amount", i, "termX", "A", "termY", "X", "timestamp", "2022-01-06T09:05:00Z")
+                ).actionGet();
+            }
+        }
+
+        // Multi-terms aggregation with min_doc_count=0 should be blocked.
+        String queryMultiTerms = """
+            {
+                "size": 0,
+                "aggs": {
+                    "multi": {
+                        "multi_terms": {
+                            "terms": [
+                                {"field": "termX"},
+                                {"field": "termY"}
+                            ],
+                            "min_doc_count": 0
+                        }
+                    }
+                }
+            }
+            """;
+
+        HttpResponse response = rh.executePostRequest("logs*/_search", queryMultiTerms, encodeBasicHeader("dept_manager", "password"));
+
+        assertThat(response.getStatusCode(), is(HttpStatus.SC_INTERNAL_SERVER_ERROR));
+        Assert.assertTrue(response.getBody(), response.getBody().contains("min_doc_count 0 is not supported when DLS is activated"));
+
+        // Multi-terms without min_doc_count=0 should be allowed.
+        String queryMultiTermsSafe = """
+            {
+                "size": 0,
+                "aggs": {
+                    "multi": {
+                        "multi_terms": {
+                            "terms": [
+                                {"field": "termX"},
+                                {"field": "termY"}
+                            ]
+                        }
+                    }
+                }
+            }
+            """;
+
+        HttpResponse safeResponse = rh.executePostRequest(
+            "logs*/_search",
+            queryMultiTermsSafe,
+            encodeBasicHeader("dept_manager", "password")
+        );
+
+        assertThat(safeResponse.getStatusCode(), is(HttpStatus.SC_OK));
+
+        // Admin user with min_doc_count=0 should succeed
+        HttpResponse adminResponse = rh.executePostRequest("logs*/_search", queryMultiTerms, encodeBasicHeader("admin", "admin"));
+
+        assertThat(adminResponse.getStatusCode(), is(HttpStatus.SC_OK));
+    }
+
+    @Test
+    public void testDlsWithDeeplyNestedUnsafeAggregation() throws Exception {
+        setup();
+
+        try (Client client = getClient()) {
+            client.admin().indices().create(new CreateIndexRequest("logs").simpleMapping("termX", "type=keyword")).actionGet();
+
+            for (int i = 0; i < 3; i++) {
+                client.index(
+                    new IndexRequest("logs").setRefreshPolicy(RefreshPolicy.IMMEDIATE)
+                        .source("amount", i, "termX", "A", "timestamp", "2022-01-06T09:05:00Z")
+                ).actionGet();
+            }
+        }
+
+        // Three levels deep: date_histogram -> terms (safe) -> terms (min_doc_count=0)
+        String queryDeeplyNested = """
+            {
+                "size": 0,
+                "aggs": {
+                    "by_date": {
+                        "date_histogram": {
+                            "field": "timestamp",
+                            "calendar_interval": "month"
+                        },
+                        "aggs": {
+                            "by_term_safe": {
+                                "terms": {"field": "termX"},
+                                "aggs": {
+                                    "by_term_unsafe": {
+                                        "terms": {
+                                            "field": "termX",
+                                            "min_doc_count": 0
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            """;
+
+        HttpResponse response = rh.executePostRequest("logs*/_search", queryDeeplyNested, encodeBasicHeader("dept_manager", "password"));
+
+        assertThat(response.getStatusCode(), is(HttpStatus.SC_INTERNAL_SERVER_ERROR));
+        Assert.assertTrue(response.getBody(), response.getBody().contains("min_doc_count 0 is not supported when DLS is activated"));
+
+        // Admin user should succeed
+        HttpResponse adminResponse = rh.executePostRequest("logs*/_search", queryDeeplyNested, encodeBasicHeader("admin", "admin"));
+
+        assertThat(adminResponse.getStatusCode(), is(HttpStatus.SC_OK));
     }
 }
