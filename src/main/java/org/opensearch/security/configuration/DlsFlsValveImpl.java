@@ -635,6 +635,7 @@ public class DlsFlsValveImpl implements DlsFlsRequestValve {
      * - MultiTermsAggregationBuilder with min_doc_count == 0 (same as above)
      * - SignificantTermsAggregationBuilder (background statistics cover every document of the shard)
      * - SignificantTextAggregationBuilder (same as above)
+     * - children and parent aggregations (collect their buckets over every document of the shard)
      * Returns true if an unsafe aggregation is found (and fires listener.onFailure).
      */
     private boolean containsUnsafeDlsAggregation(Collection<AggregationBuilder> aggregations, ActionListener<?> listener) {
@@ -653,6 +654,11 @@ public class DlsFlsValveImpl implements DlsFlsRequestValve {
             }
             // Wazuh: the background statistics of these aggregations cover every document of the shard.
             if (agg instanceof SignificantTermsAggregationBuilder || agg instanceof SignificantTextAggregationBuilder) {
+                listener.onFailure(new OpenSearchException(agg.getType() + " aggregations are not supported when DLS is activated"));
+                return true;
+            }
+            // Wazuh: these collect over every document of the shard; matched by name because parent-join is not a dependency.
+            if ("children".equals(agg.getType()) || "parent".equals(agg.getType())) {
                 listener.onFailure(new OpenSearchException(agg.getType() + " aggregations are not supported when DLS is activated"));
                 return true;
             }

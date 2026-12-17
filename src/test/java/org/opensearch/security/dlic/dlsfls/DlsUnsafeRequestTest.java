@@ -40,6 +40,8 @@ public class DlsUnsafeRequestTest extends AbstractDlsFlsTest {
     private static final String GLOBAL_REFUSED = "global aggregations are not supported when DLS is activated";
     private static final String SIGNIFICANT_TERMS_REFUSED = "significant_terms aggregations are not supported when DLS is activated";
     private static final String SIGNIFICANT_TEXT_REFUSED = "significant_text aggregations are not supported when DLS is activated";
+    private static final String CHILDREN_REFUSED = "children aggregations are not supported when DLS is activated";
+    private static final String PARENT_REFUSED = "parent aggregations are not supported when DLS is activated";
 
     private static final String GLOBAL_TOP_HITS = """
         {"size": 0, "aggs": {"all": {"global": {}, "aggs": {"docs": {"top_hits": {"size": 10, "_source": ["label"]}}}}}}""";
@@ -193,5 +195,35 @@ public class DlsUnsafeRequestTest extends AbstractDlsFlsTest {
         DlsUnsafeRequestTest.assertOk(this.rh.executePostRequest("/logs/_search", negatives, ADMIN));
         DlsUnsafeRequestTest.assertOk(this.rh.executePostRequest("/logs/_search", negativesUnderFilter, ADMIN));
         DlsUnsafeRequestTest.assertOk(this.rh.executePostRequest("/terms/_search", significantText, ADMIN));
+    }
+
+    @Test
+    public void testJoinAggregations() throws Exception {
+        this.setup();
+        String children = """
+            {
+                "size": 0,
+                "aggs": {
+                    "answers": {"children": {"type": "answer"}, "aggs": {"docs": {"top_hits": {"size": 10, "_source": ["label"]}}}}
+                }
+            }""";
+        String parent = """
+            {
+                "size": 0,
+                "aggs": {
+                    "questions": {"parent": {"type": "answer"}, "aggs": {"docs": {"top_hits": {"size": 10, "_source": ["label"]}}}}
+                }
+            }""";
+
+        DlsUnsafeRequestTest.assertRefused(this.rh.executePostRequest("/deals/_search", children, DLS_USER), CHILDREN_REFUSED);
+        DlsUnsafeRequestTest.assertRefused(this.rh.executePostRequest("/deals/_search", parent, DLS_USER), PARENT_REFUSED);
+
+        HttpResponse response = this.rh.executePostRequest("/deals/_search", children, ADMIN);
+        DlsUnsafeRequestTest.assertOk(response);
+        Assert.assertTrue(response.getBody(), response.getBody().contains("hidden-child"));
+
+        response = this.rh.executePostRequest("/deals/_search", parent, ADMIN);
+        DlsUnsafeRequestTest.assertOk(response);
+        Assert.assertTrue(response.getBody(), response.getBody().contains("hidden-parent"));
     }
 }

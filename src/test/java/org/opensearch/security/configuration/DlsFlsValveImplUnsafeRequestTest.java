@@ -22,6 +22,8 @@ import org.junit.Test;
 
 import org.opensearch.core.action.ActionListener;
 import org.opensearch.index.query.QueryBuilders;
+import org.opensearch.join.aggregations.ChildrenAggregationBuilder;
+import org.opensearch.join.aggregations.ParentAggregationBuilder;
 import org.opensearch.search.aggregations.AggregationBuilder;
 import org.opensearch.search.aggregations.bucket.filter.FilterAggregationBuilder;
 import org.opensearch.search.aggregations.bucket.terms.SignificantTermsAggregationBuilder;
@@ -109,5 +111,37 @@ public class DlsFlsValveImplUnsafeRequestTest {
     @Test
     public void testTermsWithDefaultMinDocCountIsAllowed() throws Exception {
         this.assertAllowed(this.checkAggregations(new TermsAggregationBuilder("labels").field("label")));
+    }
+
+    @Test
+    public void testChildrenIsRefused() throws Exception {
+        this.assertRefused(
+            this.checkAggregations(new ChildrenAggregationBuilder("answers", "answer")),
+            "children aggregations are not supported when DLS is activated"
+        );
+    }
+
+    @Test
+    public void testChildrenUnderFilterIsRefused() throws Exception {
+        FilterAggregationBuilder filter = new FilterAggregationBuilder("visible", QueryBuilders.matchAllQuery());
+        filter.subAggregation(new ChildrenAggregationBuilder("answers", "answer"));
+
+        this.assertRefused(this.checkAggregations(filter), "children aggregations are not supported when DLS is activated");
+    }
+
+    @Test
+    public void testParentIsRefused() throws Exception {
+        this.assertRefused(
+            this.checkAggregations(new ParentAggregationBuilder("questions", "answer")),
+            "parent aggregations are not supported when DLS is activated"
+        );
+    }
+
+    @Test
+    public void testParentUnderTermsIsRefused() throws Exception {
+        TermsAggregationBuilder terms = new TermsAggregationBuilder("labels").field("label");
+        terms.subAggregation(new ParentAggregationBuilder("questions", "answer"));
+
+        this.assertRefused(this.checkAggregations(terms), "parent aggregations are not supported when DLS is activated");
     }
 }
