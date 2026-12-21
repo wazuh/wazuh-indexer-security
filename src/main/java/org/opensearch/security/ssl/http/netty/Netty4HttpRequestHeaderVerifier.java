@@ -39,6 +39,7 @@ import io.netty.handler.codec.http.HttpContent;
 import io.netty.handler.codec.http.HttpRequest;
 import io.netty.handler.codec.http.HttpUtil;
 import io.netty.handler.codec.http.LastHttpContent;
+import io.netty.handler.codec.http2.Http2Exception;
 import io.netty.handler.codec.http2.Http2StreamChannel;
 import io.netty.util.Attribute;
 import io.netty.util.AttributeKey;
@@ -108,6 +109,16 @@ public class Netty4HttpRequestHeaderVerifier extends SimpleChannelInboundHandler
             return;
         }
         super.channelRead(ctx, msg);
+    }
+
+    @Override
+    public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) throws Exception {
+        if (cause instanceof Http2Exception.StreamException
+            && ctx.channel().attr(Netty4HttpRequestHeaderVerifier.DROPPED_CONTENT).get() != null) {
+            // An error in the content of a stream whose request is already answered: the codec resets the stream
+            return;
+        }
+        super.exceptionCaught(ctx, cause);
     }
 
     @Override

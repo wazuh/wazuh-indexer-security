@@ -8,10 +8,12 @@
 
 package org.opensearch.security.ssl.http.netty;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.After;
+import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
 
@@ -46,6 +48,8 @@ import io.netty.handler.codec.http.HttpRequest;
 import io.netty.handler.codec.http.HttpUtil;
 import io.netty.handler.codec.http.HttpVersion;
 import io.netty.handler.codec.http.LastHttpContent;
+import io.netty.handler.codec.http2.Http2Error;
+import io.netty.handler.codec.http2.Http2Exception;
 import io.netty.handler.codec.http2.Http2FrameStream;
 import io.netty.handler.codec.http2.Http2StreamChannel;
 import org.mockito.stubbing.Answer;
@@ -451,6 +455,51 @@ public class Netty4HttpRequestHeaderVerifierTests {
         assertThat(this.channel.isOpen(), equalTo(true));
     }
 
+    @Test
+    public void testStreamErrorInTheContentOfARejectedRequestIsNotPassedOn() throws Exception {
+        this.useChannel(new EmbeddedHttp2StreamChannel(), NODE_SETTINGS);
+        this.rejectAll();
+        final HttpRequest request = Netty4HttpRequestHeaderVerifierTests.post(HttpVersion.HTTP_1_1, 4096);
+        final HttpContent chunk = Netty4HttpRequestHeaderVerifierTests.chunk(512);
+
+        this.channel.writeInbound(request);
+        this.readForwardedWithoutBody(request);
+        this.channel.writeInbound(chunk);
+        this.channel.pipeline().fireExceptionCaught(Netty4HttpRequestHeaderVerifierTests.streamError());
+
+        this.channel.checkException();
+        this.assertSkipped(chunk);
+        assertThat(this.channel.isOpen(), equalTo(true));
+    }
+
+    @Test
+    public void testStreamErrorInTheContentOfAnAuthenticatedRequestIsPassedOn() throws Exception {
+        this.useChannel(new EmbeddedHttp2StreamChannel(), NODE_SETTINGS);
+        final HttpRequest request = Netty4HttpRequestHeaderVerifierTests.post(HttpVersion.HTTP_1_1, 4096);
+        final HttpContent chunk = Netty4HttpRequestHeaderVerifierTests.chunk(512);
+
+        this.channel.writeInbound(request);
+        this.channel.writeInbound(chunk);
+        this.channel.pipeline().fireExceptionCaught(Netty4HttpRequestHeaderVerifierTests.streamError());
+
+        Assert.assertThrows(Http2Exception.class, this.channel::checkException);
+    }
+
+    @Test
+    public void testOtherErrorWhileTheContentOfARejectedRequestIsDroppedIsPassedOn() throws Exception {
+        this.useChannel(new EmbeddedHttp2StreamChannel(), NODE_SETTINGS);
+        this.rejectAll();
+        final HttpRequest request = Netty4HttpRequestHeaderVerifierTests.post(HttpVersion.HTTP_1_1, 4096);
+        final HttpContent chunk = Netty4HttpRequestHeaderVerifierTests.chunk(512);
+
+        this.channel.writeInbound(request);
+        this.readForwardedWithoutBody(request);
+        this.channel.writeInbound(chunk);
+        this.channel.pipeline().fireExceptionCaught(new IOException("Connection reset"));
+
+        Assert.assertThrows(IOException.class, this.channel::checkException);
+    }
+
     private void useChannel(EmbeddedChannel embeddedChannel, Settings settings) {
         if (this.channel != null) {
             this.channel.finishAndReleaseAll();
@@ -507,6 +556,10 @@ public class Netty4HttpRequestHeaderVerifierTests {
 
     private static LastHttpContent lastChunk(int size) {
         return new DefaultLastHttpContent(Unpooled.wrappedBuffer(new byte[size]));
+    }
+
+    private static Http2Exception streamError() {
+        return Http2Exception.streamError(3, Http2Error.PROTOCOL_ERROR, "Received fewer bytes than the declared content length");
     }
 
     private static List<String> connectionHeader(SecurityResponse response) {
