@@ -84,6 +84,7 @@ public class RequestBodyAfterFailedAuthenticationTests {
         .users(ADMIN_USER)
         .anonymousAuth(false)
         .audit(new AuditConfiguration(true).filters(new AuditFilters().enabledRest(true).enabledTransport(false)))
+        .nodeSetting("http.max_content_length", "16mb")
         .build();
 
     @Rule
@@ -242,6 +243,28 @@ public class RequestBodyAfterFailedAuthenticationTests {
             final HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
 
             assertThat(response.statusCode(), equalTo(HttpStatus.SC_UNAUTHORIZED));
+            assertThat(response.version(), equalTo(HttpClient.Version.HTTP_2));
+        }
+    }
+
+    @Test
+    public void testHttp2ClientDeclaringALengthPastTheLimitIsAnsweredByTheTransport() throws Exception {
+        try (
+            HttpClient client = HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_2)
+                .sslContext(RawHttpConnection.sslContext(cluster))
+                .connectTimeout(Duration.ofSeconds(10))
+                .build()
+        ) {
+            final HttpRequest request = HttpRequest.newBuilder(cluster.getHttpAddressAsURI().resolve("/_search"))
+                .timeout(Duration.ofSeconds(30))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(MATCH_ALL_QUERY + " ".repeat(33554432)))
+                .build();
+
+            final HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+
+            assertThat(response.statusCode(), equalTo(HttpStatus.SC_REQUEST_TOO_LONG));
             assertThat(response.version(), equalTo(HttpClient.Version.HTTP_2));
         }
     }

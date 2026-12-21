@@ -380,7 +380,7 @@ public class Netty4HttpRequestHeaderVerifierTests {
     public void testContentOfARejectedRequestPastTheLimitClosesTheConnection() throws Exception {
         this.useChannel(new EmbeddedChannel(), LIMITED_SETTINGS);
         this.rejectAll();
-        final HttpRequest request = Netty4HttpRequestHeaderVerifierTests.post(HttpVersion.HTTP_1_1, 4096);
+        final HttpRequest request = Netty4HttpRequestHeaderVerifierTests.chunkedPost();
         final HttpContent upToTheLimit = Netty4HttpRequestHeaderVerifierTests.chunk(1024);
         final HttpContent pastTheLimit = Netty4HttpRequestHeaderVerifierTests.chunk(1);
 
@@ -398,7 +398,7 @@ public class Netty4HttpRequestHeaderVerifierTests {
     public void testRejectedRequestWithConnectionCloseIsForwardedWhenItsContentPassesTheLimit() throws Exception {
         this.useChannel(new EmbeddedChannel(), LIMITED_SETTINGS);
         final SecurityResponse response = this.rejectAll();
-        final HttpRequest request = Netty4HttpRequestHeaderVerifierTests.post(HttpVersion.HTTP_1_1, 4096);
+        final HttpRequest request = Netty4HttpRequestHeaderVerifierTests.chunkedPost();
         request.headers().set(HttpHeaderNames.CONNECTION, HttpHeaderValues.CLOSE);
         final HttpContent upToTheLimit = Netty4HttpRequestHeaderVerifierTests.chunk(1024);
         final HttpContent pastTheLimit = Netty4HttpRequestHeaderVerifierTests.chunk(1);
@@ -422,7 +422,7 @@ public class Netty4HttpRequestHeaderVerifierTests {
     public void testContentOfARejectedStreamPastTheLimitClosesTheStream() throws Exception {
         this.useChannel(new EmbeddedHttp2StreamChannel(), LIMITED_SETTINGS);
         this.rejectAll();
-        final HttpRequest request = Netty4HttpRequestHeaderVerifierTests.post(HttpVersion.HTTP_1_1, 4096);
+        final HttpRequest request = Netty4HttpRequestHeaderVerifierTests.chunkedPost();
         final HttpContent upToTheLimit = Netty4HttpRequestHeaderVerifierTests.chunk(1024);
         final HttpContent pastTheLimit = Netty4HttpRequestHeaderVerifierTests.chunk(1);
 
@@ -452,6 +452,98 @@ public class Netty4HttpRequestHeaderVerifierTests {
         assertThat(this.channel.readInbound(), sameInstance(last));
         assertThat(chunk.refCnt(), equalTo(1));
         assertThat(last.refCnt(), equalTo(1));
+        assertThat(this.channel.isOpen(), equalTo(true));
+    }
+
+    @Test
+    public void testRejectedRequestDeclaringALengthPastTheLimitIsForwardedUnchanged() throws Exception {
+        this.useChannel(new EmbeddedChannel(), LIMITED_SETTINGS);
+        final SecurityResponse response = this.rejectAll();
+        final HttpRequest request = Netty4HttpRequestHeaderVerifierTests.post(HttpVersion.HTTP_1_1, 4096);
+        final HttpContent chunk = Netty4HttpRequestHeaderVerifierTests.chunk(2048);
+        final LastHttpContent last = Netty4HttpRequestHeaderVerifierTests.lastChunk(2048);
+
+        this.channel.writeInbound(request);
+        assertThat(this.channel.readInbound(), sameInstance(request));
+        this.channel.writeInbound(chunk);
+        this.channel.writeInbound(last);
+
+        this.assertForwarded(chunk, last);
+        assertThat(Netty4HttpRequestHeaderVerifierTests.connectionHeader(response), empty());
+        assertThat(this.channel.isOpen(), equalTo(true));
+    }
+
+    @Test
+    public void testRejectedStreamDeclaringALengthPastTheLimitIsForwardedUnchanged() throws Exception {
+        this.useChannel(new EmbeddedHttp2StreamChannel(), LIMITED_SETTINGS);
+        final SecurityResponse response = this.rejectAll();
+        final HttpRequest request = Netty4HttpRequestHeaderVerifierTests.post(HttpVersion.HTTP_1_1, 4096);
+        final HttpContent chunk = Netty4HttpRequestHeaderVerifierTests.chunk(2048);
+        final LastHttpContent last = Netty4HttpRequestHeaderVerifierTests.lastChunk(2048);
+
+        this.channel.writeInbound(request);
+        assertThat(this.channel.readInbound(), sameInstance(request));
+        this.channel.writeInbound(chunk);
+        this.channel.writeInbound(last);
+
+        this.assertForwarded(chunk, last);
+        assertThat(Netty4HttpRequestHeaderVerifierTests.connectionHeader(response), empty());
+        assertThat(this.channel.isOpen(), equalTo(true));
+    }
+
+    @Test
+    public void testRejectedRequestWithConnectionCloseDeclaringALengthPastTheLimitIsForwardedAtOnce() throws Exception {
+        this.useChannel(new EmbeddedChannel(), LIMITED_SETTINGS);
+        final SecurityResponse response = this.rejectAll();
+        final HttpRequest request = Netty4HttpRequestHeaderVerifierTests.post(HttpVersion.HTTP_1_1, 4096);
+        request.headers().set(HttpHeaderNames.CONNECTION, HttpHeaderValues.CLOSE);
+        final HttpContent chunk = Netty4HttpRequestHeaderVerifierTests.chunk(2048);
+        final LastHttpContent last = Netty4HttpRequestHeaderVerifierTests.lastChunk(2048);
+
+        this.channel.writeInbound(request);
+        assertThat(this.channel.readInbound(), sameInstance(request));
+        this.channel.writeInbound(chunk);
+        this.channel.writeInbound(last);
+
+        this.assertForwarded(chunk, last);
+        assertThat(Netty4HttpRequestHeaderVerifierTests.connectionHeader(response), empty());
+        assertThat(this.channel.isOpen(), equalTo(true));
+    }
+
+    @Test
+    public void testRejectedRequestExpectingContinueDeclaringALengthPastTheLimitIsForwardedUnchanged() throws Exception {
+        this.useChannel(new EmbeddedChannel(), LIMITED_SETTINGS);
+        final SecurityResponse response = this.rejectAll();
+        final HttpRequest request = Netty4HttpRequestHeaderVerifierTests.post(HttpVersion.HTTP_1_1, 4096);
+        HttpUtil.set100ContinueExpected(request, true);
+        final HttpContent chunk = Netty4HttpRequestHeaderVerifierTests.chunk(2048);
+        final LastHttpContent last = Netty4HttpRequestHeaderVerifierTests.lastChunk(2048);
+
+        this.channel.writeInbound(request);
+        assertThat(this.channel.readInbound(), sameInstance(request));
+        assertThat(HttpUtil.isKeepAlive(request), equalTo(true));
+        assertThat(Netty4HttpRequestHeaderVerifierTests.connectionHeader(response), empty());
+        this.channel.writeInbound(chunk);
+        this.channel.writeInbound(last);
+
+        this.assertForwarded(chunk, last);
+        assertThat(this.channel.isOpen(), equalTo(true));
+    }
+
+    @Test
+    public void testRejectedRequestDeclaringALengthAtTheLimitIsForwardedWithoutItsBody() throws Exception {
+        this.useChannel(new EmbeddedChannel(), LIMITED_SETTINGS);
+        this.rejectAll();
+        final HttpRequest request = Netty4HttpRequestHeaderVerifierTests.post(HttpVersion.HTTP_1_1, 1024);
+        final HttpContent chunk = Netty4HttpRequestHeaderVerifierTests.chunk(512);
+        final LastHttpContent last = Netty4HttpRequestHeaderVerifierTests.lastChunk(512);
+
+        this.channel.writeInbound(request);
+        this.readForwardedWithoutBody(request);
+        this.channel.writeInbound(chunk);
+        this.channel.writeInbound(last);
+
+        this.assertSkipped(chunk, last);
         assertThat(this.channel.isOpen(), equalTo(true));
     }
 
@@ -529,6 +621,13 @@ public class Netty4HttpRequestHeaderVerifierTests {
         return full;
     }
 
+    private void assertForwarded(HttpContent... contents) {
+        for (final HttpContent content : contents) {
+            assertThat(this.channel.readInbound(), sameInstance(content));
+            assertThat(content.refCnt(), equalTo(1));
+        }
+    }
+
     private void assertSkipped(HttpContent... contents) {
         assertThat(this.channel.readInbound(), nullValue());
         for (final HttpContent content : contents) {
@@ -547,6 +646,12 @@ public class Netty4HttpRequestHeaderVerifierTests {
     private static HttpRequest post(HttpVersion version, int contentLength) {
         final HttpRequest request = new DefaultHttpRequest(version, HttpMethod.POST, "/_search");
         HttpUtil.setContentLength(request, contentLength);
+        return request;
+    }
+
+    private static HttpRequest chunkedPost() {
+        final HttpRequest request = new DefaultHttpRequest(HttpVersion.HTTP_1_1, HttpMethod.POST, "/_search");
+        HttpUtil.setTransferEncodingChunked(request, true);
         return request;
     }
 

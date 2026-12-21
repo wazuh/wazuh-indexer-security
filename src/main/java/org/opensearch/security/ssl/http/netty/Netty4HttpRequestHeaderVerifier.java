@@ -170,11 +170,21 @@ public class Netty4HttpRequestHeaderVerifier extends SimpleChannelInboundHandler
         } catch (final SecurityRequestChannelUnsupported srcu) {
             // Use defaults for unsupported channels
         } finally {
-            if (earlyResponse != null && !(msg instanceof FullHttpRequest)) {
+            if (earlyResponse != null && !(msg instanceof FullHttpRequest) && !this.declaresContentPastTheLimit(msg)) {
                 Netty4HttpRequestHeaderVerifier.forwardWithoutContent(ctx, msg, earlyResponse);
             } else {
                 ctx.fireChannelRead(msg);
             }
+        }
+    }
+
+    // The HTTP transport answers a request that declares a length past http.max_content_length when its headers arrive,
+    // and does not keep its content
+    private boolean declaresContentPastTheLimit(HttpRequest request) {
+        try {
+            return HttpUtil.getContentLength(request, -1L) > this.maxContentLength;
+        } catch (final NumberFormatException e) {
+            return false;
         }
     }
 

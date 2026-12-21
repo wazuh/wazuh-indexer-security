@@ -97,6 +97,21 @@ public class RequestBodyAfterFailedAuthenticationCleartextTests {
         }
     }
 
+    @Test
+    public void testRequestWithoutCredentialsDeclaringALengthPastTheLimitIsAnsweredByTheTransport() throws Exception {
+        try (RawHttpConnection connection = RawHttpConnection.open(cluster, false, 10_000)) {
+            connection.send(
+                "POST /_search HTTP/1.1\r\n"
+                    + "Host: localhost\r\n"
+                    + "Content-Type: application/json\r\n"
+                    + "Content-Length: 33554432\r\n"
+                    + "\r\n"
+            );
+
+            assertThat(connection.readResponse().statusLine(), startsWith("HTTP/1.1 413"));
+        }
+    }
+
     private static byte[] chunk(int size) {
         final ByteArrayOutputStream chunk = new ByteArrayOutputStream();
         chunk.writeBytes((Integer.toHexString(size) + "\r\n").getBytes(StandardCharsets.US_ASCII));
