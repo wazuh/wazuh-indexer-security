@@ -19,6 +19,7 @@ import org.opensearch.OpenSearchSecurityException;
 import org.opensearch.common.settings.Settings;
 import org.opensearch.common.util.concurrent.ThreadContext;
 import org.opensearch.core.rest.RestStatus;
+import org.opensearch.http.HttpTransportSettings;
 import org.opensearch.http.netty4.Netty4HttpChannel;
 import org.opensearch.http.netty4.Netty4HttpServerTransport;
 import org.opensearch.security.filter.SecurityRequestChannel;
@@ -66,6 +67,10 @@ import static org.mockito.Mockito.when;
 public class Netty4HttpRequestHeaderVerifierTests {
 
     private static final Settings NODE_SETTINGS = Settings.builder().put(OpenSearchSecuritySSLPlugin.CLIENT_TYPE, "node").build();
+    private static final Settings LIMITED_SETTINGS = Settings.builder()
+        .put(NODE_SETTINGS)
+        .put(HttpTransportSettings.SETTING_HTTP_MAX_CONTENT_LENGTH.getKey(), "1kb")
+        .build();
 
     private SecurityRestFilter restFilter;
     private ThreadPool threadPool;
@@ -365,6 +370,85 @@ public class Netty4HttpRequestHeaderVerifierTests {
         assertThat(this.channel.readInbound(), sameInstance(chunk));
         assertThat(this.channel.readInbound(), sameInstance(last));
         verifyNoInteractions(this.restFilter);
+    }
+
+    @Test
+    public void testContentOfARejectedRequestPastTheLimitClosesTheConnection() throws Exception {
+        this.useChannel(new EmbeddedChannel(), LIMITED_SETTINGS);
+        this.rejectAll();
+        final HttpRequest request = Netty4HttpRequestHeaderVerifierTests.post(HttpVersion.HTTP_1_1, 4096);
+        final HttpContent upToTheLimit = Netty4HttpRequestHeaderVerifierTests.chunk(1024);
+        final HttpContent pastTheLimit = Netty4HttpRequestHeaderVerifierTests.chunk(1);
+
+        this.channel.writeInbound(request);
+        this.readForwardedWithoutBody(request);
+        this.channel.writeInbound(upToTheLimit);
+        assertThat(this.channel.isOpen(), equalTo(true));
+        this.channel.writeInbound(pastTheLimit);
+
+        assertThat(this.channel.isOpen(), equalTo(false));
+        this.assertSkipped(upToTheLimit, pastTheLimit);
+    }
+
+    @Test
+    public void testRejectedRequestWithConnectionCloseIsForwardedWhenItsContentPassesTheLimit() throws Exception {
+        this.useChannel(new EmbeddedChannel(), LIMITED_SETTINGS);
+        final SecurityResponse response = this.rejectAll();
+        final HttpRequest request = Netty4HttpRequestHeaderVerifierTests.post(HttpVersion.HTTP_1_1, 4096);
+        request.headers().set(HttpHeaderNames.CONNECTION, HttpHeaderValues.CLOSE);
+        final HttpContent upToTheLimit = Netty4HttpRequestHeaderVerifierTests.chunk(1024);
+        final HttpContent pastTheLimit = Netty4HttpRequestHeaderVerifierTests.chunk(1);
+        final HttpContent chunk = Netty4HttpRequestHeaderVerifierTests.chunk(512);
+        final LastHttpContent last = Netty4HttpRequestHeaderVerifierTests.lastChunk(512);
+
+        this.channel.writeInbound(request);
+        this.channel.writeInbound(upToTheLimit);
+        assertThat(this.channel.readInbound(), nullValue());
+        this.channel.writeInbound(pastTheLimit);
+        this.readForwardedWithoutBody(request);
+        assertThat(this.restLayer.taken, contains(sameInstance(response)));
+        this.channel.writeInbound(chunk);
+        this.channel.writeInbound(last);
+
+        this.assertSkipped(upToTheLimit, pastTheLimit, chunk, last);
+        assertThat(this.channel.isOpen(), equalTo(true));
+    }
+
+    @Test
+    public void testContentOfARejectedStreamPastTheLimitClosesTheStream() throws Exception {
+        this.useChannel(new EmbeddedHttp2StreamChannel(), LIMITED_SETTINGS);
+        this.rejectAll();
+        final HttpRequest request = Netty4HttpRequestHeaderVerifierTests.post(HttpVersion.HTTP_1_1, 4096);
+        final HttpContent upToTheLimit = Netty4HttpRequestHeaderVerifierTests.chunk(1024);
+        final HttpContent pastTheLimit = Netty4HttpRequestHeaderVerifierTests.chunk(1);
+
+        this.channel.writeInbound(request);
+        this.readForwardedWithoutBody(request);
+        this.channel.writeInbound(upToTheLimit);
+        assertThat(this.channel.isOpen(), equalTo(true));
+        this.channel.writeInbound(pastTheLimit);
+
+        assertThat(this.channel.isOpen(), equalTo(false));
+        this.assertSkipped(upToTheLimit, pastTheLimit);
+    }
+
+    @Test
+    public void testContentOfAnAuthenticatedRequestPastTheLimitIsForwarded() throws Exception {
+        this.useChannel(new EmbeddedChannel(), LIMITED_SETTINGS);
+        final HttpRequest request = Netty4HttpRequestHeaderVerifierTests.post(HttpVersion.HTTP_1_1, 4096);
+        final HttpContent chunk = Netty4HttpRequestHeaderVerifierTests.chunk(2048);
+        final LastHttpContent last = Netty4HttpRequestHeaderVerifierTests.lastChunk(2048);
+
+        this.channel.writeInbound(request);
+        this.channel.writeInbound(chunk);
+        this.channel.writeInbound(last);
+
+        assertThat(this.channel.readInbound(), sameInstance(request));
+        assertThat(this.channel.readInbound(), sameInstance(chunk));
+        assertThat(this.channel.readInbound(), sameInstance(last));
+        assertThat(chunk.refCnt(), equalTo(1));
+        assertThat(last.refCnt(), equalTo(1));
+        assertThat(this.channel.isOpen(), equalTo(true));
     }
 
     private void useChannel(EmbeddedChannel embeddedChannel, Settings settings) {

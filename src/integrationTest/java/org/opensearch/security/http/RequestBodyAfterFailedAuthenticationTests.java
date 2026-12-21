@@ -358,7 +358,7 @@ public class RequestBodyAfterFailedAuthenticationTests {
             }
         }
 
-        private static String authorization(TestSecurityConfig.User user) {
+        static String authorization(TestSecurityConfig.User user) {
             final String credentials = user.getName() + ":" + user.getPassword();
             return "Authorization: Basic " + Base64.getEncoder().encodeToString(credentials.getBytes(StandardCharsets.UTF_8)) + "\r\n";
         }

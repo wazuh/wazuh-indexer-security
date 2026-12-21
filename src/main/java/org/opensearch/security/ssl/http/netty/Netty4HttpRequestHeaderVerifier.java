@@ -14,6 +14,7 @@ import org.opensearch.ExceptionsHelper;
 import org.opensearch.OpenSearchSecurityException;
 import org.opensearch.common.settings.Settings;
 import org.opensearch.common.util.concurrent.ThreadContext;
+import org.opensearch.http.HttpTransportSettings;
 import org.opensearch.http.netty4.Netty4HttpChannel;
 import org.opensearch.http.netty4.Netty4HttpServerTransport;
 import org.opensearch.security.filter.SecurityRequestChannel;
@@ -60,6 +61,7 @@ public class Netty4HttpRequestHeaderVerifier extends SimpleChannelInboundHandler
     private final SSLConfig sslConfig;
     private final boolean injectUserEnabled;
     private final boolean passthrough;
+    private final long maxContentLength;
 
     public Netty4HttpRequestHeaderVerifier(SecurityRestFilter restFilter, ThreadPool threadPool, Settings settings) {
         this.restFilter = restFilter;
@@ -74,6 +76,7 @@ public class Netty4HttpRequestHeaderVerifier extends SimpleChannelInboundHandler
         }
         boolean client = !"node".equals(settings.get(OpenSearchSecuritySSLPlugin.CLIENT_TYPE));
         this.passthrough = client || disabled || sslConfig.isSslOnlyMode();
+        this.maxContentLength = HttpTransportSettings.SETTING_HTTP_MAX_CONTENT_LENGTH.get(settings).getBytes();
     }
 
     @Override
@@ -81,11 +84,25 @@ public class Netty4HttpRequestHeaderVerifier extends SimpleChannelInboundHandler
         final Attribute<DroppedContent> droppedContent = ctx.channel().attr(Netty4HttpRequestHeaderVerifier.DROPPED_CONTENT);
         final DroppedContent dropped = droppedContent.get();
         if (dropped != null && msg instanceof HttpContent && !(msg instanceof HttpRequest)) {
+            dropped.bytes += ((HttpContent) msg).content().readableBytes();
             ReferenceCountUtil.release(msg);
-            if (msg instanceof LastHttpContent) {
+            final boolean last = msg instanceof LastHttpContent;
+            final boolean passesTheLimit = !dropped.pastTheLimit && dropped.bytes > this.maxContentLength;
+            if (last) {
                 droppedContent.set(null);
-                if (dropped.pendingRequest != null) {
-                    ctx.fireChannelRead(dropped.pendingRequest);
+            }
+            if (passesTheLimit) {
+                dropped.pastTheLimit = true;
+            }
+            if (last || passesTheLimit) {
+                final FullHttpRequest pendingRequest = dropped.pendingRequest;
+                dropped.pendingRequest = null;
+                if (pendingRequest != null) {
+                    ctx.fireChannelRead(pendingRequest);
+                } else if (!last) {
+                    // Past http.max_content_length, where the aggregator stops reading a request: this closes the
+                    // connection, or only the stream on HTTP/2
+                    ctx.close();
                 }
             }
             return;
@@ -178,8 +195,11 @@ public class Netty4HttpRequestHeaderVerifier extends SimpleChannelInboundHandler
     }
 
     private static final class DroppedContent {
-        // The request to forward once its content has been dropped, when it was not forwarded at once
+        // The request to forward once its content has been dropped or has passed http.max_content_length, when it was
+        // not forwarded at once
         private FullHttpRequest pendingRequest;
+        private long bytes;
+        private boolean pastTheLimit;
     }
 
     private void injectUser(HttpRequest request, ThreadContext threadContext) {
