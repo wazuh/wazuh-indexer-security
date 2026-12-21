@@ -72,6 +72,11 @@ public class RequestBodyAfterFailedAuthenticationTests {
     private static final TestSecurityConfig.User ADMIN_USER = new TestSecurityConfig.User("admin").roles(ALL_ACCESS);
     private static final TestSecurityConfig.User UNKNOWN_USER = new TestSecurityConfig.User("unknown");
     private static final String MATCH_ALL_QUERY = "{\"query\":{\"match_all\":{}}}";
+    // Answered with 408 after two seconds on a one-node cluster
+    private static final String SLOW_REQUEST = "GET /_cluster/health?wait_for_nodes=9&timeout=2s HTTP/1.1\r\n"
+        + "Host: localhost\r\n"
+        + RawHttpConnection.authorization(ADMIN_USER)
+        + "\r\n";
 
     @ClassRule
     public static final LocalCluster cluster = new LocalCluster.Builder().clusterManager(ClusterManager.SINGLENODE)
@@ -104,6 +109,7 @@ public class RequestBodyAfterFailedAuthenticationTests {
             final RawHttpResponse response = connection.readResponse();
             assertThat(response.statusLine(), startsWith("HTTP/1.1 401"));
             assertThat(response.header("connection"), equalTo("close"));
+            assertThat(connection.isClosedByServer(), equalTo(true));
         }
     }
 
@@ -136,7 +142,48 @@ public class RequestBodyAfterFailedAuthenticationTests {
 
             final RawHttpResponse response = connection.readResponse();
             assertThat(response.statusLine(), startsWith("HTTP/1.1 401"));
-            assertThat(response.header("connection"), equalTo("close"));
+            assertThat(response.header("connection"), nullValue());
+            assertThat(connection.isClosedByServer(), equalTo(true));
+        }
+    }
+
+    @Test
+    public void testRejectedRequestWithConnectionCloseBehindASlowRequestIsAnsweredInTurn() throws Exception {
+        try (RawHttpConnection connection = RawHttpConnection.open(cluster, true, 10_000)) {
+            connection.send(
+                RequestBodyAfterFailedAuthenticationTests.SLOW_REQUEST
+                    + "GET /_search HTTP/1.1\r\n"
+                    + "Host: localhost\r\n"
+                    + "Connection: close\r\n"
+                    + "\r\n"
+            );
+
+            assertThat(connection.readResponse().statusLine(), startsWith("HTTP/1.1 408"));
+            assertThat(connection.readResponse().statusLine(), startsWith("HTTP/1.1 401"));
+            assertThat(connection.isClosedByServer(), equalTo(true));
+        }
+    }
+
+    @Test
+    public void testRejectedRequestExpectingContinueBehindASlowRequestIsAnsweredInTurn() throws Exception {
+        try (RawHttpConnection connection = RawHttpConnection.open(cluster, true, 10_000)) {
+            final ByteArrayOutputStream requests = new ByteArrayOutputStream();
+            requests.writeBytes(
+                (RequestBodyAfterFailedAuthenticationTests.SLOW_REQUEST
+                    + "POST /_search HTTP/1.1\r\n"
+                    + "Host: localhost\r\n"
+                    + "Content-Type: application/json\r\n"
+                    + "Expect: 100-continue\r\n"
+                    + "Content-Length: 65536\r\n"
+                    + "\r\n").getBytes(StandardCharsets.US_ASCII)
+            );
+            requests.writeBytes(new byte[65536]);
+            connection.send(requests.toByteArray());
+
+            assertThat(connection.readResponse().statusLine(), startsWith("HTTP/1.1 408"));
+            final RawHttpResponse rejected = connection.readResponse();
+            assertThat(rejected.statusLine(), startsWith("HTTP/1.1 401"));
+            assertThat(rejected.header("connection"), equalTo("close"));
             assertThat(connection.isClosedByServer(), equalTo(true));
         }
     }
@@ -306,7 +353,7 @@ public class RequestBodyAfterFailedAuthenticationTests {
 
                 final RawHttpResponse response = connection.readResponse();
                 assertThat(response.statusLine(), startsWith("HTTP/1.1 401"));
-                assertThat(response.header("connection"), equalTo("close"));
+                assertThat(response.header("connection"), nullValue());
                 assertThat(connection.isClosedByServer(), equalTo(true));
             }
         }

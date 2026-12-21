@@ -28,7 +28,6 @@ import org.opensearch.security.support.ConfigConstants;
 import org.opensearch.threadpool.ThreadPool;
 
 import io.netty.buffer.Unpooled;
-import io.netty.channel.ChannelFutureListener;
 import io.netty.channel.ChannelHandler.Sharable;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.SimpleChannelInboundHandler;
@@ -53,8 +52,8 @@ public class Netty4HttpRequestHeaderVerifier extends SimpleChannelInboundHandler
     );
     public static final AttributeKey<Set<String>> UNCONSUMED_PARAMS = AttributeKey.newInstance("opensearch-http-request-consumed-params");
     public static final AttributeKey<SecurityResponse> EARLY_RESPONSE = AttributeKey.newInstance("opensearch-http-early-response");
-    // Set while the content of a request that failed authentication is dropped: TRUE closes the connection after the last content
-    private static final AttributeKey<Boolean> SKIP_CONTENT = AttributeKey.newInstance("opensearch-http-skip-request-content");
+    // Present while the content of a request that failed authentication is dropped
+    private static final AttributeKey<DroppedContent> DROPPED_CONTENT = AttributeKey.newInstance("opensearch-http-dropped-request-content");
 
     private final SecurityRestFilter restFilter;
     private final ThreadPool threadPool;
@@ -79,13 +78,14 @@ public class Netty4HttpRequestHeaderVerifier extends SimpleChannelInboundHandler
 
     @Override
     public void channelRead(ChannelHandlerContext ctx, Object msg) throws Exception {
-        final Attribute<Boolean> skipContent = ctx.channel().attr(Netty4HttpRequestHeaderVerifier.SKIP_CONTENT);
-        if (skipContent.get() != null && msg instanceof HttpContent && !(msg instanceof HttpRequest)) {
+        final Attribute<DroppedContent> droppedContent = ctx.channel().attr(Netty4HttpRequestHeaderVerifier.DROPPED_CONTENT);
+        final DroppedContent dropped = droppedContent.get();
+        if (dropped != null && msg instanceof HttpContent && !(msg instanceof HttpRequest)) {
             ReferenceCountUtil.release(msg);
             if (msg instanceof LastHttpContent) {
-                final Boolean closeAfterContent = skipContent.getAndSet(null);
-                if (Boolean.TRUE.equals(closeAfterContent)) {
-                    ctx.writeAndFlush(Unpooled.EMPTY_BUFFER).addListener(ChannelFutureListener.CLOSE);
+                droppedContent.set(null);
+                if (dropped.pendingRequest != null) {
+                    ctx.fireChannelRead(dropped.pendingRequest);
                 }
             }
             return;
@@ -151,9 +151,6 @@ public class Netty4HttpRequestHeaderVerifier extends SimpleChannelInboundHandler
     }
 
     private static void forwardWithoutContent(ChannelHandlerContext ctx, HttpRequest request, SecurityResponse earlyResponse) {
-        final boolean http1 = !(ctx.channel() instanceof Http2StreamChannel);
-        final boolean expectsContinue = http1 && HttpUtil.is100ContinueExpected(request);
-        final boolean closeAfterContent = http1 && (expectsContinue || !HttpUtil.isKeepAlive(request));
         final FullHttpRequest withoutContent = new DefaultFullHttpRequest(
             request.protocolVersion(),
             request.method(),
@@ -163,18 +160,26 @@ public class Netty4HttpRequestHeaderVerifier extends SimpleChannelInboundHandler
             new DefaultHttpHeaders()
         );
         withoutContent.setDecoderResult(request.decoderResult());
-        if (closeAfterContent) {
-            // The connection is closed here once the content is dropped, not by the REST layer right after the answer,
-            // so that a client that sends the whole request before reading still gets the answer
+        final DroppedContent dropped = new DroppedContent();
+        ctx.channel().attr(Netty4HttpRequestHeaderVerifier.DROPPED_CONTENT).set(dropped);
+        final boolean http1 = !(ctx.channel() instanceof Http2StreamChannel);
+        if (http1 && HttpUtil.is100ContinueExpected(request)) {
+            // Answered at once instead of with 100 Continue, as the last request of the connection: the REST layer closes
+            // the connection after the answer, in its turn
             earlyResponse.addHeader("Connection", "close");
-            HttpUtil.setKeepAlive(withoutContent, true);
+            HttpUtil.setKeepAlive(withoutContent, false);
+        } else if (http1 && !HttpUtil.isKeepAlive(request)) {
+            // Answered once its content has been dropped, so that the REST layer closes the connection after the answer,
+            // in its turn
+            dropped.pendingRequest = withoutContent;
+            return;
         }
-        ctx.channel().attr(Netty4HttpRequestHeaderVerifier.SKIP_CONTENT).set(closeAfterContent);
         ctx.fireChannelRead(withoutContent);
-        if (expectsContinue && ctx.channel().attr(Netty4HttpRequestHeaderVerifier.EARLY_RESPONSE).get() == earlyResponse) {
-            // Another handler answered without the stored response, so the answer does not announce the close
-            ctx.writeAndFlush(Unpooled.EMPTY_BUFFER).addListener(ChannelFutureListener.CLOSE);
-        }
+    }
+
+    private static final class DroppedContent {
+        // The request to forward once its content has been dropped, when it was not forwarded at once
+        private FullHttpRequest pendingRequest;
     }
 
     private void injectUser(HttpRequest request, ThreadContext threadContext) {

@@ -77,7 +77,7 @@ public class Netty4HttpRequestHeaderVerifierTests {
         this.restFilter = mock(SecurityRestFilter.class);
         this.threadPool = mock(ThreadPool.class);
         when(this.threadPool.getThreadContext()).thenReturn(new ThreadContext(Settings.EMPTY));
-        this.useChannel(new EmbeddedChannel(), NODE_SETTINGS, true);
+        this.useChannel(new EmbeddedChannel(), NODE_SETTINGS);
     }
 
     @After
@@ -155,7 +155,7 @@ public class Netty4HttpRequestHeaderVerifierTests {
     }
 
     @Test
-    public void testRejectedRequestWithConnectionCloseIsClosedAfterItsBody() throws Exception {
+    public void testRejectedRequestWithConnectionCloseIsForwardedAfterItsBody() throws Exception {
         final SecurityResponse response = this.rejectAll();
         final HttpRequest request = Netty4HttpRequestHeaderVerifierTests.post(HttpVersion.HTTP_1_1, 1024);
         request.headers().set(HttpHeaderNames.CONNECTION, HttpHeaderValues.CLOSE);
@@ -163,38 +163,58 @@ public class Netty4HttpRequestHeaderVerifierTests {
         final LastHttpContent last = Netty4HttpRequestHeaderVerifierTests.lastChunk(512);
 
         this.channel.writeInbound(request);
+        assertThat(this.channel.readInbound(), nullValue());
+        this.channel.writeInbound(chunk);
+        assertThat(this.channel.readInbound(), nullValue());
+        this.channel.writeInbound(last);
         final FullHttpRequest forwarded = this.readForwardedWithoutBody(request);
 
-        assertThat(HttpUtil.isKeepAlive(forwarded), equalTo(true));
-        assertThat(Netty4HttpRequestHeaderVerifierTests.connectionHeader(response), contains("close"));
-        this.channel.writeInbound(chunk);
-        assertThat(this.channel.isOpen(), equalTo(true));
-        this.channel.writeInbound(last);
-        assertThat(this.channel.isOpen(), equalTo(false));
+        assertThat(forwarded.headers().get(HttpHeaderNames.CONNECTION), equalTo(HttpHeaderValues.CLOSE.toString()));
         this.assertSkipped(chunk, last);
+        assertThat(this.restLayer.taken, contains(sameInstance(response)));
+        assertThat(Netty4HttpRequestHeaderVerifierTests.connectionHeader(response), empty());
+        assertThat(this.channel.isOpen(), equalTo(true));
     }
 
     @Test
-    public void testRejectedHttp10RequestWithoutKeepAliveIsClosedAfterItsBody() throws Exception {
+    public void testRejectedHttp10RequestWithoutKeepAliveIsForwardedAfterItsBody() throws Exception {
         final SecurityResponse response = this.rejectAll();
         final HttpRequest request = Netty4HttpRequestHeaderVerifierTests.post(HttpVersion.HTTP_1_0, 1024);
         final HttpContent chunk = Netty4HttpRequestHeaderVerifierTests.chunk(512);
         final LastHttpContent last = Netty4HttpRequestHeaderVerifierTests.lastChunk(512);
 
         this.channel.writeInbound(request);
+        assertThat(this.channel.readInbound(), nullValue());
+        this.channel.writeInbound(chunk);
+        assertThat(this.channel.readInbound(), nullValue());
+        this.channel.writeInbound(last);
         final FullHttpRequest forwarded = this.readForwardedWithoutBody(request);
 
-        assertThat(HttpUtil.isKeepAlive(forwarded), equalTo(true));
-        assertThat(Netty4HttpRequestHeaderVerifierTests.connectionHeader(response), contains("close"));
-        this.channel.writeInbound(chunk);
-        assertThat(this.channel.isOpen(), equalTo(true));
-        this.channel.writeInbound(last);
-        assertThat(this.channel.isOpen(), equalTo(false));
+        assertThat(HttpUtil.isKeepAlive(forwarded), equalTo(false));
+        assertThat(forwarded.headers().contains(HttpHeaderNames.CONNECTION), equalTo(false));
         this.assertSkipped(chunk, last);
+        assertThat(this.restLayer.taken, contains(sameInstance(response)));
+        assertThat(Netty4HttpRequestHeaderVerifierTests.connectionHeader(response), empty());
+        assertThat(this.channel.isOpen(), equalTo(true));
     }
 
     @Test
-    public void testRejectedRequestExpectingContinueIsAnsweredWithoutContinueAndClosedAfterItsBody() throws Exception {
+    public void testRejectedRequestWithoutBodyAndWithConnectionCloseIsForwardedAtItsLastContent() throws Exception {
+        this.rejectAll();
+        final HttpRequest request = new DefaultHttpRequest(HttpVersion.HTTP_1_1, HttpMethod.GET, "/_search");
+        request.headers().set(HttpHeaderNames.CONNECTION, HttpHeaderValues.CLOSE);
+
+        this.channel.writeInbound(request);
+        assertThat(this.channel.readInbound(), nullValue());
+        this.channel.writeInbound(LastHttpContent.EMPTY_LAST_CONTENT);
+
+        this.readForwardedWithoutBody(request);
+        assertThat(this.channel.readInbound(), nullValue());
+        assertThat(this.channel.isOpen(), equalTo(true));
+    }
+
+    @Test
+    public void testRejectedRequestExpectingContinueIsForwardedAtOnceAsTheLastRequestOfTheConnection() throws Exception {
         final SecurityResponse response = this.rejectAll();
         final HttpRequest request = Netty4HttpRequestHeaderVerifierTests.post(HttpVersion.HTTP_1_1, 1024);
         HttpUtil.set100ContinueExpected(request, true);
@@ -202,35 +222,21 @@ public class Netty4HttpRequestHeaderVerifierTests {
         final LastHttpContent last = Netty4HttpRequestHeaderVerifierTests.lastChunk(512);
 
         this.channel.writeInbound(request);
-        this.readForwardedWithoutBody(request);
+        final FullHttpRequest forwarded = this.readForwardedWithoutBody(request);
 
+        assertThat(HttpUtil.isKeepAlive(forwarded), equalTo(false));
         assertThat(this.restLayer.taken, contains(sameInstance(response)));
         assertThat(Netty4HttpRequestHeaderVerifierTests.connectionHeader(response), contains("close"));
         assertThat(this.channel.outboundMessages(), empty());
-        assertThat(this.channel.isOpen(), equalTo(true));
         this.channel.writeInbound(chunk);
         this.channel.writeInbound(last);
-        assertThat(this.channel.isOpen(), equalTo(false));
         this.assertSkipped(chunk, last);
-    }
-
-    @Test
-    public void testRejectedRequestExpectingContinueIsClosedAtOnceWhenTheStoredResponseIsNotSent() throws Exception {
-        this.useChannel(new EmbeddedChannel(), NODE_SETTINGS, false);
-        final SecurityResponse response = this.rejectAll();
-        final HttpRequest request = Netty4HttpRequestHeaderVerifierTests.post(HttpVersion.HTTP_1_1, 1024);
-        HttpUtil.set100ContinueExpected(request, true);
-
-        this.channel.writeInbound(request);
-
-        this.readForwardedWithoutBody(request);
-        assertThat(this.channel.attr(Netty4HttpRequestHeaderVerifier.EARLY_RESPONSE).get(), sameInstance(response));
-        assertThat(this.channel.isOpen(), equalTo(false));
+        assertThat(this.channel.isOpen(), equalTo(true));
     }
 
     @Test
     public void testRejectedHttp2StreamExpectingContinueStaysOpen() throws Exception {
-        this.useChannel(new EmbeddedHttp2StreamChannel(), NODE_SETTINGS, true);
+        this.useChannel(new EmbeddedHttp2StreamChannel(), NODE_SETTINGS);
         final SecurityResponse response = this.rejectAll();
         final HttpRequest request = Netty4HttpRequestHeaderVerifierTests.post(HttpVersion.HTTP_1_1, 1024);
         HttpUtil.set100ContinueExpected(request, true);
@@ -346,7 +352,7 @@ public class Netty4HttpRequestHeaderVerifierTests {
 
     @Test
     public void testPassThroughModeForwardsEverythingWithoutAuthentication() throws Exception {
-        this.useChannel(new EmbeddedChannel(), Settings.EMPTY, true);
+        this.useChannel(new EmbeddedChannel(), Settings.EMPTY);
         final HttpRequest request = Netty4HttpRequestHeaderVerifierTests.post(HttpVersion.HTTP_1_1, 1024);
         final HttpContent chunk = Netty4HttpRequestHeaderVerifierTests.chunk(512);
         final LastHttpContent last = Netty4HttpRequestHeaderVerifierTests.lastChunk(512);
@@ -361,15 +367,13 @@ public class Netty4HttpRequestHeaderVerifierTests {
         verifyNoInteractions(this.restFilter);
     }
 
-    private void useChannel(EmbeddedChannel embeddedChannel, Settings settings, boolean withRestLayer) {
+    private void useChannel(EmbeddedChannel embeddedChannel, Settings settings) {
         if (this.channel != null) {
             this.channel.finishAndReleaseAll();
         }
         this.restLayer = new RestLayer();
         embeddedChannel.pipeline().addLast(new Netty4HttpRequestHeaderVerifier(this.restFilter, this.threadPool, settings));
-        if (withRestLayer) {
-            embeddedChannel.pipeline().addLast(this.restLayer);
-        }
+        embeddedChannel.pipeline().addLast(this.restLayer);
         embeddedChannel.attr(Netty4HttpServerTransport.HTTP_CHANNEL_KEY).set(mock(Netty4HttpChannel.class));
         this.channel = embeddedChannel;
     }
