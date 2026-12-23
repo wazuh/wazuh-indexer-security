@@ -302,14 +302,15 @@ public class FlsDlsTestMulti extends AbstractDlsFlsTest {
         );
         Assert.assertTrue(res.getBody().contains("thesuggestion"));
 
+        // Wazuh: suggesters read the term dictionary of the whole shard, so they are refused when DLS is activated.
         assertThat(
-            HttpStatus.SC_OK,
+            HttpStatus.SC_INTERNAL_SERVER_ERROR,
             is(
                 (res = rh.executePostRequest("/deals/_search?pretty", query, encodeBasicHeader("dept_manager_multi", "password")))
                     .getStatusCode()
             )
         );
-        Assert.assertTrue(res.getBody().contains("thesuggestion"));
+        Assert.assertTrue(res.getBody(), res.getBody().contains("Suggesters are not supported when DLS is activated"));
     }
 
     @Test
@@ -337,14 +338,15 @@ public class FlsDlsTestMulti extends AbstractDlsFlsTest {
         );
         Assert.assertTrue(res.getBody().contains("thesuggestion"));
 
+        // Wazuh: suggesters read the term dictionary of the whole shard, so they are refused when DLS is activated.
         assertThat(
-            HttpStatus.SC_OK,
+            HttpStatus.SC_INTERNAL_SERVER_ERROR,
             is(
                 (res = rh.executePostRequest("/deals/_search?pretty", query, encodeBasicHeader("dept_manager_multi", "password")))
                     .getStatusCode()
             )
         );
-        Assert.assertTrue(res.getBody().contains("thesuggestion"));
+        Assert.assertTrue(res.getBody(), res.getBody().contains("Suggesters are not supported when DLS is activated"));
     }
 
 }

@@ -12,6 +12,7 @@
 package org.opensearch.security.configuration;
 
 import java.lang.reflect.Field;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
@@ -36,6 +37,8 @@ import org.opensearch.action.bulk.BulkItemRequest;
 import org.opensearch.action.bulk.BulkShardRequest;
 import org.opensearch.action.get.MultiGetAction;
 import org.opensearch.action.search.SearchRequest;
+import org.opensearch.action.termvectors.MultiTermVectorsShardRequest;
+import org.opensearch.action.termvectors.TermVectorsRequest;
 import org.opensearch.action.update.UpdateRequest;
 import org.opensearch.cluster.metadata.IndexNameExpressionResolver;
 import org.opensearch.cluster.service.ClusterService;
@@ -54,9 +57,12 @@ import org.opensearch.search.aggregations.BucketOrder;
 import org.opensearch.search.aggregations.InternalAggregation;
 import org.opensearch.search.aggregations.InternalAggregations;
 import org.opensearch.search.aggregations.bucket.MultiBucketsAggregation;
+import org.opensearch.search.aggregations.bucket.global.GlobalAggregationBuilder;
 import org.opensearch.search.aggregations.bucket.sampler.DiversifiedAggregationBuilder;
 import org.opensearch.search.aggregations.bucket.terms.InternalTerms;
+import org.opensearch.search.aggregations.bucket.terms.MultiTermsAggregationBuilder;
 import org.opensearch.search.aggregations.bucket.terms.SignificantTermsAggregationBuilder;
+import org.opensearch.search.aggregations.bucket.terms.SignificantTextAggregationBuilder;
 import org.opensearch.search.aggregations.bucket.terms.StringTerms;
 import org.opensearch.search.aggregations.bucket.terms.StringTerms.Bucket;
 import org.opensearch.search.aggregations.bucket.terms.TermsAggregationBuilder;
@@ -379,12 +385,13 @@ public class DlsFlsValveImpl implements DlsFlsRequestValve {
                     if (source != null) {
                         AggregatorFactories.Builder aggregations = source.aggregations();
                         if (aggregations != null) {
-                            for (AggregationBuilder factory : aggregations.getAggregatorFactories()) {
-                                if (factory instanceof TermsAggregationBuilder && ((TermsAggregationBuilder) factory).minDocCount() == 0) {
-                                    listener.onFailure(new OpenSearchException("min_doc_count 0 is not supported when DLS is activated"));
-                                    return false;
-                                }
+                            if (containsUnsafeDlsAggregation(aggregations.getAggregatorFactories(), listener)) {
+                                return false;
                             }
+                        }
+
+                        if (containsUnsafeDlsSearchFeature(source, listener)) {
+                            return false;
                         }
 
                         if (source.profile()) {
@@ -393,6 +400,10 @@ public class DlsFlsValveImpl implements DlsFlsRequestValve {
                         }
 
                     }
+                }
+
+                if (containsUnsafeDlsTermVectorsRequest(request, listener)) {
+                    return false;
                 }
             }
 
@@ -626,6 +637,96 @@ public class DlsFlsValveImpl implements DlsFlsRequestValve {
         }
     }
 
+    /**
+     * Recursively checks the aggregation tree for aggregations that are unsafe under DLS.
+     * Blocks:
+     * - GlobalAggregationBuilder (ignores DLS query filter entirely)
+     * - TermsAggregationBuilder with min_doc_count == 0 (leaks field values from restricted docs)
+     * - MultiTermsAggregationBuilder with min_doc_count == 0 (same as above)
+     * - SignificantTermsAggregationBuilder (background statistics cover every document of the shard)
+     * - SignificantTextAggregationBuilder (same as above)
+     * - children and parent aggregations (collect their buckets over every document of the shard)
+     * Returns true if an unsafe aggregation is found (and fires listener.onFailure).
+     */
+    private boolean containsUnsafeDlsAggregation(Collection<AggregationBuilder> aggregations, ActionListener<?> listener) {
+        for (AggregationBuilder agg : aggregations) {
+            if (agg instanceof GlobalAggregationBuilder) {
+                listener.onFailure(new OpenSearchException("global aggregations are not supported when DLS is activated"));
+                return true;
+            }
+            if (agg instanceof TermsAggregationBuilder && ((TermsAggregationBuilder) agg).minDocCount() == 0) {
+                listener.onFailure(new OpenSearchException("min_doc_count 0 is not supported when DLS is activated"));
+                return true;
+            }
+            if (agg instanceof MultiTermsAggregationBuilder && ((MultiTermsAggregationBuilder) agg).minDocCount() == 0) {
+                listener.onFailure(new OpenSearchException("min_doc_count 0 is not supported when DLS is activated"));
+                return true;
+            }
+            // Wazuh: the background statistics of these aggregations cover every document of the shard.
+            if (agg instanceof SignificantTermsAggregationBuilder || agg instanceof SignificantTextAggregationBuilder) {
+                listener.onFailure(new OpenSearchException(agg.getType() + " aggregations are not supported when DLS is activated"));
+                return true;
+            }
+            // Wazuh: these collect over every document of the shard; matched by name because parent-join is not a dependency.
+            if ("children".equals(agg.getType()) || "parent".equals(agg.getType())) {
+                listener.onFailure(new OpenSearchException(agg.getType() + " aggregations are not supported when DLS is activated"));
+                return true;
+            }
+            if (!agg.getSubAggregations().isEmpty() && containsUnsafeDlsAggregation(agg.getSubAggregations(), listener)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Checks the search source for features that read outside the query under DLS, or that change the request after this check.
+     * Blocks:
+     * - a suggest section, even an empty one
+     * - a search pipeline defined in the request
+     * Returns true if an unsafe feature is found (and fires listener.onFailure).
+     */
+    static boolean containsUnsafeDlsSearchFeature(SearchSourceBuilder source, ActionListener<?> listener) {
+        // Wazuh: suggesters read the term dictionary of the whole shard, and a suggest section skips the DLS query rewrite.
+        if (source.suggest() != null) {
+            listener.onFailure(new OpenSearchSecurityException("Suggesters are not supported when DLS is activated"));
+            return true;
+        }
+        // Wazuh: a pipeline in the request runs after this check and can change the request, for example turn on profiling.
+        if (source.searchPipelineSource() != null) {
+            listener.onFailure(
+                new OpenSearchSecurityException("Search pipelines defined in the request are not supported when DLS is activated")
+            );
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Checks a term vectors request, or each item of a multi term vectors shard request, for statistics or filters under DLS.
+     * Returns true if one asks for them (and fires listener.onFailure).
+     */
+    static boolean containsUnsafeDlsTermVectorsRequest(ActionRequest request, ActionListener<?> listener) {
+        List<TermVectorsRequest> items;
+        if (request instanceof TermVectorsRequest) {
+            items = List.of((TermVectorsRequest) request);
+        } else if (request instanceof MultiTermVectorsShardRequest) {
+            items = MultiTermVectorsShardRequestGetter.getRequests((MultiTermVectorsShardRequest) request);
+        } else {
+            return false;
+        }
+        for (TermVectorsRequest item : items) {
+            // Wazuh: term and field statistics, and the filter that uses them, are computed over every document of the shard.
+            if (item.termStatistics() || item.fieldStatistics() || item.filterSettings() != null) {
+                listener.onFailure(
+                    new OpenSearchSecurityException("Term vector statistics and filters are not supported when DLS is activated")
+                );
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static class BucketMerger implements Consumer<Bucket> {
         private Comparator<MultiBucketsAggregation.Bucket> comparator;
         private StringTerms.Bucket bucket = null;
@@ -739,6 +840,17 @@ public class DlsFlsValveImpl implements DlsFlsRequestValve {
 
         public static DocValueFormat getDocValueFormat(StringTerms.Bucket bucket) {
             return getFieldValue(FORMAT, bucket);
+        }
+    }
+
+    // Wazuh: MultiTermVectorsShardRequest exposes its items only to its own package.
+    private static class MultiTermVectorsShardRequestGetter {
+        private static final Field REQUESTS = StringTermsGetter.getField(MultiTermVectorsShardRequest.class, "requests");
+
+        private MultiTermVectorsShardRequestGetter() {}
+
+        public static List<TermVectorsRequest> getRequests(MultiTermVectorsShardRequest request) {
+            return StringTermsGetter.getFieldValue(REQUESTS, request);
         }
     }
 
