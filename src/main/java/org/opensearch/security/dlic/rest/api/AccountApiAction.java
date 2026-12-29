@@ -26,6 +26,7 @@ import org.opensearch.core.common.Strings;
 import org.opensearch.core.common.transport.TransportAddress;
 import org.opensearch.core.rest.RestStatus;
 import org.opensearch.rest.RestChannel;
+import org.opensearch.rest.RestRequest;
 import org.opensearch.rest.RestRequest.Method;
 import org.opensearch.security.dlic.rest.validation.EndpointValidator;
 import org.opensearch.security.dlic.rest.validation.RequestContentValidator;
@@ -87,6 +88,11 @@ public class AccountApiAction extends AbstractApiAction {
     public List<DeprecatedRoute> deprecatedRoutes() {
         return deprecatedRoutes;
     }
+
+    // The account endpoint acts on the authenticated user and takes no parameters. A name parameter is left unconsumed,
+    // so the REST layer rejects the request and the password policy is always checked against the authenticated user's name.
+    @Override
+    protected void consumeParameters(final RestRequest request) {}
 
     @Override
     protected CType<?> getConfigType() {
@@ -163,21 +169,12 @@ public class AccountApiAction extends AbstractApiAction {
         final var username = securityConfiguration.entityName();
         final var securityJsonNode = new SecurityJsonNode(securityConfiguration.requestContent());
         final var internalUserEntry = (Hashed) securityConfiguration.configuration().getCEntry(username);
-        // if password is set, it takes precedence over hash
+        // Only a password, which the request content validator checks against the password policy, sets the new hash.
         final var password = securityJsonNode.get("password").asString();
-        final String hash;
         if (Strings.isNullOrEmpty(password)) {
-            hash = securityJsonNode.get("hash").asString();
-        } else {
-            hash = passwordHasher.hash(password.toCharArray());
+            return ValidationResult.error(RestStatus.BAD_REQUEST, badRequestMessage("Provided password cannot be null/empty."));
         }
-        if (Strings.isNullOrEmpty(hash)) {
-            return ValidationResult.error(
-                RestStatus.BAD_REQUEST,
-                badRequestMessage("Both provided password and hash cannot be null/empty.")
-            );
-        }
-        internalUserEntry.setHash(hash);
+        internalUserEntry.setHash(this.passwordHasher.hash(password.toCharArray()));
         return ValidationResult.success(securityConfiguration);
     }
 
@@ -216,7 +213,7 @@ public class AccountApiAction extends AbstractApiAction {
 
                     @Override
                     public Map<String, RequestContentValidator.DataType> allowedKeys() {
-                        return ImmutableMap.of("hash", DataType.STRING, "password", DataType.STRING, "current_password", DataType.STRING);
+                        return ImmutableMap.of("password", DataType.STRING, "current_password", DataType.STRING);
                     }
                 });
             }

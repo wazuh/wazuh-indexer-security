@@ -23,9 +23,12 @@ import org.opensearch.security.configuration.AdminDNs;
 import org.opensearch.security.ssl.transport.PrincipalExtractor;
 import org.opensearch.threadpool.ThreadPool;
 
+import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 public class RestApiPrivilegesEvaluatorTest {
 
@@ -53,5 +56,25 @@ public class RestApiPrivilegesEvaluatorTest {
         res = privilegesEvaluator.checkAccessPermissions(mock(RestRequest.class), Endpoint.INTERNALUSERS);
         // assert
         assertNotNull(res);
+    }
+
+    @Test
+    public void testAccountEndpointMethodDisabledGlobally() throws IOException {
+        final RestApiPrivilegesEvaluator evaluator = new RestApiPrivilegesEvaluator(
+            Settings.builder().putList("plugins.security.restapi.endpoints_disabled.global.ACCOUNT", "PUT").build(),
+            mock(AdminDNs.class),
+            (user, caller) -> user.getSecurityRoles(),
+            mock(PrincipalExtractor.class),
+            mock(Path.class),
+            mock(ThreadPool.class)
+        );
+
+        final RestRequest put = mock(RestRequest.class);
+        when(put.method()).thenReturn(RestRequest.Method.PUT);
+        assertThat(evaluator.checkAccessPermissions(put, Endpoint.ACCOUNT), containsString("disabled globally"));
+
+        final RestRequest get = mock(RestRequest.class);
+        when(get.method()).thenReturn(RestRequest.Method.GET);
+        assertNull(evaluator.checkAccessPermissions(get, Endpoint.ACCOUNT));
     }
 }
